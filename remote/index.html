@@ -79,6 +79,12 @@
   .l.you{border-color:#e0b947;background:#14130a}
   .l.sys{border-color:#5a6a72;color:#9ab}
   label{font-size:14px;color:#9ab;display:block;margin:10px 0 14px}
+  #voiceBtn{background:transparent;border:1px solid #1d5c3b;border-radius:12px;color:#8aa6ff;font-size:14px;height:44px;padding:0 12px}
+  #voicebox{position:fixed;inset:0;z-index:6;display:none;flex-direction:column;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);
+    background:#010a06f7;overflow-y:auto;-webkit-overflow-scrolling:touch}
+  #voicebox.open{display:flex}
+  #vbar{display:flex;justify-content:space-between;align-items:center;padding:10px 0;color:var(--g);letter-spacing:4px}
+  #vclose{width:44px;height:44px;border:1px solid #1d5c3b;border-radius:12px;background:transparent;color:var(--g);font-size:20px}
 </style></head><body>
 <iframe id="bg" src="/faces/board/?embed=1" tabindex="-1" aria-hidden="true"></iframe>
 <div id="bar"><button id="menu" aria-label="Menu">&#9776;</button><span>JARVIS</span><i></i></div>
@@ -97,10 +103,15 @@
 </div>
 <input type="file" id="pick" accept="image/*" multiple hidden>
 <div id="drawer">
-  <div id="dbar"><span>CHAT</span><span><a href="/faces/board/">Face</a><a href="/logout">Log out</a><button id="close" aria-label="Close">&#10005;</button></span></div>
+  <div id="dbar"><span>CHAT</span><span><button id="voiceBtn" aria-label="Voice settings">Voice</button><a href="/faces/board/">Face</a><a href="/logout">Log out</a><button id="close" aria-label="Close">&#10005;</button></span></div>
   <div id="log"></div>
   <label><input type="checkbox" id="here" checked> Speak replies on this device (mutes this computer's speakers)</label>
 </div>
+<div id="voicebox">
+  <div id="vbar"><span>VOICE</span><button id="vclose" aria-label="Close">&#10005;</button></div>
+  <div id="vpanel"></div>
+</div>
+<script src="/voicepanel.js"></script>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -325,6 +336,14 @@ $("#pSilent").onclick = () => setPref("silent");
 
 $("#menu").onclick = () => $("#drawer").classList.add("open");
 $("#close").onclick = () => $("#drawer").classList.remove("open");
+// the voice panel (voicepanel.js, the same one the desktop gear shows);
+// the LAN proxy adds the face's key, so no headers here
+$("#voiceBtn").onclick = () => {
+  $("#voicebox").classList.add("open");
+  if (window.JarvisVoicePanel) window.JarvisVoicePanel.mount($("#vpanel"));
+  else $("#vpanel").textContent = "Voice panel unavailable.";
+};
+$("#vclose").onclick = () => $("#voicebox").classList.remove("open");
 
 // A media element is not muted by the iPhone silent switch; iOS only lets it
 // play after a tap, so the first touch unlocks it with a silent clip.

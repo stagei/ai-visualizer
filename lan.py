@@ -50,10 +50,11 @@ SAY_MAX_BYTES = 16384
 # What the proxy will forward. Everything else is a 404, which keeps the
 # config, the scripts and the dot-files of the bus out of reach.
 GET_PREFIXES = ("/faces/", "/assets/")
-GET_EXACT = {"/", "/index.html", "/core.js", "/state", "/config", "/feed",
-             "/present", "/prefs", "/missions"}
+GET_EXACT = {"/", "/index.html", "/core.js", "/voicepanel.js", "/state", "/config", "/feed",
+             "/present", "/prefs", "/missions", "/voice-settings"}
 GET_PRESENT_MEDIA = "/present/media/"
-POST_EXACT = {"/say", "/upload", "/prefs"}
+POST_EXACT = {"/say", "/upload", "/prefs", "/voice-settings",
+              "/voice-language", "/voice-test", "/restart"}
 BLOCKED_SUFFIXES = {".py", ".json", ".md", ".bat", ".sh", ".enc", ".example"}
 
 
@@ -319,7 +320,8 @@ class Gateway(BaseHTTPRequestHandler):
                 f"{COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict"})
         if not self._authed():
             if path.startswith("/remote/") or path in GET_EXACT:
-                api = path in ("/state", "/config", "/feed", "/present", "/prefs", "/missions") \
+                api = path in ("/state", "/config", "/feed", "/present", "/prefs", "/missions",
+                               "/voice-settings") \
                     or path.startswith("/remote/out")
                 if api:
                     return self._json({"error": "login"}, 401)

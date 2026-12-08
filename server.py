@@ -199,6 +199,10 @@ SETTINGS_FILES = {
             _S("stt_model", "Speech-to-text model", "Bigger = more accurate "
                "but slower. Needs a model download.", "caution"),
             _S("stt_device", "Speech-to-text device", "cpu or cuda.", "caution"),
+            _S("voice_language", "Voice language", "en = English voice, no = "
+               "Norwegian voice, auto = answer in the language you speak. "
+               "Applies after a restart.", "caution", "enum",
+               ["en", "no", "auto"]),
             _S("mic_device", "Microphone", "Part of the device name.", "caution"),
             _S("console_window", "Console window", "hidden, minimized or "
                "normal. Hidden keeps consoles out of sight.", "caution"),
@@ -262,6 +266,155 @@ def _coerce(field, v):
     if kind == "enum" and v not in field["options"]:
         raise ValueError("not an allowed option")
     return v
+
+
+# --- voice panel ------------------------------------------------------------
+# backtalk publishes what can be tuned in .voice_tuning_schema (ranges, voice
+# lists, defaults, which languages it can speak); the panel writes the values
+# to .voice_tuning, which backtalk re-reads before every reply (no restart).
+# The language itself is backtalk.json's voice_language and needs a restart.
+VOICE_SCHEMA = BUS / ".voice_tuning_schema"
+VOICE_TUNING = BUS / ".voice_tuning"
+VOICE_SAY = BUS / ".voice_say"
+VOICE_LANGS = ("en", "no", "auto")
+_restart_lock = threading.Lock()
+_restart_at = [0.0]
+
+
+class VoiceError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.code = code
+
+
+def _read_json_file(path, default):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json_atomic(path, data):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                   encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_voice_settings():
+    bt = _read_json_file(_settings_path("backtalk.json"), {})
+    return {"schema": _read_json_file(VOICE_SCHEMA, {}),
+            "saved": _read_json_file(VOICE_TUNING, {}),
+            "language": bt.get("voice_language") or "en",
+            "restart": bool(CFG.get("restart_script"))}
+
+
+def _voice_values(lang, values):
+    """Check panel values against backtalk's published schema; returns a
+    clean dict or raises VoiceError."""
+    schema = _read_json_file(VOICE_SCHEMA, {})
+    if not schema:
+        raise VoiceError("the voice line has not published its tuning "
+                         "schema yet (older backtalk, or not running)", 409)
+    if lang not in (schema.get("languages") or {}):
+        raise VoiceError(f"unknown voice language {lang!r}")
+    if not isinstance(values, dict):
+        raise VoiceError("values must be an object")
+    ranges = schema.get("ranges") or {}
+    voices = (schema.get("voices") or {}).get(lang) or []
+    clean = {}
+    for k, v in values.items():
+        if k in ranges:
+            lo, hi = ranges[k][0], ranges[k][1]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                    or not lo <= v <= hi:
+                raise VoiceError(f"{k}: expected a number {lo}..{hi}")
+            clean[k] = v
+        elif k in ("voice", "blend_voice"):
+            if v not in voices and not (k == "blend_voice" and v == ""):
+                raise VoiceError(f"{k}: unknown voice {v!r}")
+            clean[k] = v
+        else:
+            raise VoiceError(f"{k}: not a tuning key")
+    return clean
+
+
+def voice_tuning_save(body):
+    """{lang, values} saves one language's tuning; {reset: lang} drops it
+    back to backtalk's defaults."""
+    saved = _read_json_file(VOICE_TUNING, {})
+    if "reset" in body:
+        lang = body["reset"]
+        if lang not in VOICE_LANGS[:2]:
+            raise VoiceError("reset: expected en or no")
+        saved.pop(lang, None)
+    else:
+        lang = body.get("lang")
+        saved[lang] = _voice_values(lang, body.get("values"))
+    _write_json_atomic(VOICE_TUNING, saved)
+    return {"ok": True, "saved": saved}
+
+
+def voice_test(body):
+    """Speak a sample with the panel's (unsaved) values, via .voice_say."""
+    lang = body.get("lang")
+    tune = _voice_values(lang, body.get("values") or {})
+    samples = (_read_json_file(VOICE_SCHEMA, {}).get("samples") or {})
+    text = str(body.get("text") or samples.get(lang) or "").strip()[:400]
+    if not text:
+        raise VoiceError("nothing to say")
+    _write_json_atomic(VOICE_SAY, {"text": text, "lang": lang, "tune": tune})
+    return {"ok": True}
+
+
+def voice_language_save(body):
+    """{language, restart}: set backtalk.json voice_language (with a .bak,
+    like the settings page) and optionally restart Jarvis to apply it."""
+    lang = body.get("language")
+    if lang not in VOICE_LANGS:
+        raise VoiceError("language: expected en, no or auto")
+    langs = (_read_json_file(VOICE_SCHEMA, {}).get("languages") or {})
+    if lang in ("no", "auto") and langs and not langs.get("no"):
+        raise VoiceError("the Norwegian voice is not installed "
+                         "(backtalk.json no_model_dir)", 409)
+    path = _settings_path("backtalk.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise VoiceError("backtalk.json is missing or not valid JSON", 409)
+    data["voice_language"] = lang
+    shutil.copyfile(path, path.with_suffix(".json.bak"))
+    _write_json_atomic(path, data)
+    out = {"ok": True, "language": lang}
+    if body.get("restart"):
+        out.update(restart_jarvis())
+    return out
+
+
+def restart_jarvis():
+    """Run ai-visualizer.json's restart_script (the script restarts the
+    face too). At most once per 30 s."""
+    script = str(CFG.get("restart_script") or "")
+    if not script or not Path(script).is_file():
+        raise VoiceError("no restart_script set in ai-visualizer.json", 409)
+    with _restart_lock:
+        if time.time() - _restart_at[0] < 30:
+            raise VoiceError("a restart is already under way", 429)
+        _restart_at[0] = time.time()
+    import subprocess
+    # Restart-Jarvis hands the work to its own detached worker and exits,
+    # so this child need not outlive the face. No DETACHED_PROCESS: pwsh
+    # with no console at all exits 0 without running the script.
+    flags = 0
+    if os.name == "nt":
+        flags = (subprocess.CREATE_NEW_PROCESS_GROUP
+                 | subprocess.CREATE_NO_WINDOW)
+    subprocess.Popen(["pwsh", "-NoProfile", "-File", script],
+                     creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    return {"restarting": True}
 
 
 def read_present():
@@ -503,6 +656,9 @@ class Handler(BaseHTTPRequestHandler):
                            "application/json")
             elif path == "/prefs":
                 self._send(json.dumps(read_prefs()).encode(), "application/json")
+            elif path == "/voice-settings":
+                self._send(json.dumps(read_voice_settings()).encode(),
+                           "application/json")
             elif path.startswith("/present/media/"):
                 self._present_media(path[len("/present/media/"):])
             else:
@@ -539,6 +695,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._mission_say()
             elif path == "/mission-dismiss":
                 self._mission_dismiss()
+            elif path in ("/voice-settings", "/voice-language", "/voice-test",
+                          "/restart"):
+                self._voice_post(path)
             else:
                 self._say()
         except ConnectionError:
@@ -621,6 +780,32 @@ class Handler(BaseHTTPRequestHandler):
         os.replace(tmp, path)
         self._send(json.dumps({"ok": True, "saved": sorted(clean)}).encode(),
                    "application/json")
+
+    def _voice_post(self, path):
+        # same locks as /say. The voice panel: tuning, language, test, restart.
+        if self._locked_out():
+            return
+        n = self._content_length()
+        if n < 0 or n > 8192:
+            self._send(b'{"error":"bad length"}', "application/json", 413)
+            return
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            self._send(b'{"error":"bad json"}', "application/json", 400)
+            return
+        try:
+            out = {"/voice-settings": voice_tuning_save,
+                   "/voice-language": voice_language_save,
+                   "/voice-test": voice_test,
+                   "/restart": lambda b: restart_jarvis()}[path](body)
+        except VoiceError as e:
+            self._send(json.dumps({"error": str(e)}).encode(),
+                       "application/json", e.code)
+            return
+        self._send(json.dumps(out).encode(), "application/json")
 
     def _mission_say(self):
         # same locks as /say; one line of feedback for a running mission

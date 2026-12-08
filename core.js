@@ -1257,8 +1257,22 @@ function settingsInit() {
       model = await (await fetch("/settings", { cache: "no-store" })).json();
       if (model.error) throw new Error(model.error);
       build();
+      voiceSection();
       say("Changes take effect after Jarvis restarts. A .bak copy is kept.");
     } catch (e) { say("Could not load settings: " + e.message, "err"); }
+  }
+
+  // the voice panel (voicepanel.js, shared with the phone page) on top
+  function voiceSection() {
+    const host = mk("div");
+    body.prepend(mk("h3", "", "VOICE"), host);
+    const go = () => window.JarvisVoicePanel.mount(host, { headers: () => ({ "X-Chat-Key": A._chatKey || "" }) });
+    if (window.JarvisVoicePanel) return go();
+    const s = document.createElement("script");
+    s.src = "/voicepanel.js";
+    s.onload = go;
+    s.onerror = () => { host.textContent = "Voice panel unavailable."; };
+    document.head.appendChild(s);
   }
 
   save.addEventListener("click", async () => {
