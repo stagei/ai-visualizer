@@ -522,6 +522,36 @@ def read_bus():
             "alert": alert, "loading": loading, "rate_limits": rate_limits}
 
 
+APP_ID = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+
+
+def read_apps():
+    """The apps menu list: every apps/<id>/manifest.json, folders starting
+    with _ or . (the template) left out. `entry` comes back as an absolute
+    /apps/<id>/... path so the face, the phone and popout.html agree."""
+    apps = []
+    root = HERE / "apps"
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        if not d.is_dir() or not APP_ID.match(d.name):
+            continue
+        try:
+            m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict):
+            continue
+        entry = str(m.get("entry") or "index.html").lstrip("/")
+        if ".." in entry or ":" in entry or not (d / entry.split("?")[0]).is_file():
+            continue
+        apps.append({"id": d.name, "name": str(m.get("name") or d.name),
+                     "icon": str(m.get("icon") or ""),
+                     "color": str(m.get("color") or ""),
+                     "description": str(m.get("description") or ""),
+                     "popout": bool(m.get("popout", True)),
+                     "entry": f"/apps/{d.name}/{entry}"})
+    return {"apps": apps}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _host_ok(self):
         return (self.headers.get("Host") or "").lower() in OUR_HOSTS
@@ -564,6 +594,8 @@ class Handler(BaseHTTPRequestHandler):
                            "application/json")
             elif path == "/prefs":
                 self._send(json.dumps(read_prefs()).encode(), "application/json")
+            elif path == "/apps":
+                self._send(json.dumps(read_apps()).encode(), "application/json")
             elif path.startswith("/present/media/"):
                 self._present_media(path[len("/present/media/"):])
             else:

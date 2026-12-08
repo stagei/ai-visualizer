@@ -1161,6 +1161,22 @@ letter-spacing:normal;transition:box-shadow .3s,border-color .3s;pointer-events:
 .avquick.on{color:#e7c368;border-color:#8a7536}
 .avquick svg{width:15px;height:15px}
 .avquick.fixed{position:fixed;top:12px;z-index:57;margin:0}
+#avapps{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(0,6,3,.78);
+font:12px/1.5 ${CHAT_FONT};color:#c5dccf}
+#avapps.on{display:flex}
+#avapps .box{width:min(640px,94vw);max-height:90vh;display:flex;flex-direction:column;background:rgba(3,12,8,.97);
+border:1px solid #3ddc84;border-radius:6px;box-shadow:0 0 40px rgba(61,220,132,.25)}
+#avapps .hd{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(61,220,132,.2);letter-spacing:.3em;color:#eaf4f0}
+#avapps .hd .sp{flex:1}
+#avapps .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:16px;overflow:auto}
+#avapps .tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:44px;padding:12px;text-align:left;cursor:pointer;
+background:#04100a;border:1px solid #1c2f26;border-radius:6px;color:#eaf4f0;font:12px ${CHAT_FONT}}
+#avapps .tile:hover{border-color:#3ddc84;box-shadow:0 0 14px rgba(61,220,132,.35)}
+#avapps .tile .ic{font-size:22px;line-height:1}
+#avapps .tile small{font-size:10px;color:#7d8f87;letter-spacing:.05em}
+#avapps .empty{padding:20px 16px;color:#7d8f87;letter-spacing:.1em}
+#avapps button.b{background:none;border:1px solid #1c2f26;color:#9fb8ad;font:10px ${CHAT_FONT};letter-spacing:.2em;padding:6px 14px;border-radius:3px;cursor:pointer}
+#avapps button.b:hover{color:#e8f0f2;border-color:#3ddc84}
 #avsettings .live{padding:0 16px 8px;border-bottom:1px solid rgba(61,220,132,.2)}
 #avsettings .fld button.tog{justify-self:start;min-width:70px}
 #avsettings .fld button.tog.on{color:#3ddc84;border-color:#1f6b42}
@@ -1201,6 +1217,49 @@ color:#e8f0f2;border:1px solid #1c2f26;border-radius:4px;padding:6px 9px;font:12
 #avsettings button.b:disabled{opacity:.4;cursor:default}
 @media (max-width:640px){#avsettings .fld{grid-template-columns:1fr}#avsettings .hint{grid-column:1}}`;
 
+function appsMenuInit(mk, logo) {
+  const btn = mk("button", "avquick");
+  btn.id = "avappsbtn";
+  btn.title = "Apps";
+  btn.setAttribute("aria-label", "Apps");
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+  if (logo) logo.appendChild(btn); else { btn.classList.add("fixed"); btn.style.left = "114px"; document.body.appendChild(btn); }
+  const root = mk("div");
+  root.id = "avapps";
+  const box = mk("div", "box");
+  const hd = mk("div", "hd");
+  const close = mk("button", "b", "CLOSE");
+  hd.append(mk("span", "", "APPS"), mk("span", "sp"), close);
+  const grid = mk("div", "grid");
+  box.append(hd, grid);
+  root.appendChild(box);
+  document.body.appendChild(root);
+  const shut = () => root.classList.remove("on");
+  close.addEventListener("click", shut);
+  root.addEventListener("click", e => { if (e.target === root) shut(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
+  async function open() {
+    root.classList.add("on");
+    grid.replaceChildren(mk("div", "empty", "Loading apps..."));
+    let apps = [];
+    try { apps = (await (await fetch("/apps", { cache: "no-store" })).json()).apps || []; }
+    catch (e) { grid.replaceChildren(mk("div", "empty", "Could not load the app list.")); return; }
+    if (!apps.length) { grid.replaceChildren(mk("div", "empty", "No apps installed yet.")); return; }
+    grid.replaceChildren(...apps.map(a => {
+      const t = mk("button", "tile");
+      t.title = a.description || a.name;
+      if (a.color) t.style.borderLeft = "3px solid " + a.color;
+      t.append(mk("span", "ic", a.icon || "\u25A6"), mk("b", "", a.name), mk("small", "", a.description || ""));
+      t.addEventListener("click", () => {
+        window.open("/popout.html?app=" + encodeURIComponent(a.id), "jarvis-app-" + a.id);
+        shut();
+      });
+      return t;
+    }));
+  }
+  btn.addEventListener("click", e => { e.stopPropagation(); open(); });
+}
+
 function settingsInit() {
   if (Q.get("embed") === "1" || document.getElementById("avsetgear")) return;
   const st = document.createElement("style");
@@ -1228,6 +1287,7 @@ function settingsInit() {
     return b;
   });
   quick.forEach((b, i) => { if (!logo) b.style.left = (46 + 34 * i) + "px"; });
+  appsMenuInit(mk, logo);
   function paintQuick(p) {
     const [think, silent] = quick;
     think.innerHTML = p.mute_thinking ? CHAT_ICON.soundOff : CHAT_ICON.sound;

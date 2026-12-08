@@ -9,8 +9,18 @@
   body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);
     background:radial-gradient(ellipse at 50% 38%,#0b3a24 0%,#04180f 45%,#010806 100%)}
   #bar{display:flex;align-items:center;justify-content:space-between;padding:10px 0;color:var(--g);letter-spacing:6px;font-size:15px}
-  #menu{width:44px;height:44px;border:1px solid #1d5c3b;border-radius:12px;background:#06150dcc;color:var(--g);font-size:22px;line-height:1}
-  #bar i{width:44px}
+  #menu,#appsb{width:44px;height:44px;border:1px solid #1d5c3b;border-radius:12px;background:#06150dcc;color:var(--g);font-size:22px;line-height:1}
+  #appsb{display:flex;align-items:center;justify-content:center;padding:0}
+  #appsb svg{width:20px;height:20px}
+  #appsp{position:fixed;inset:0;z-index:7;display:none;flex-direction:column;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);
+    background:#010a06f2;backdrop-filter:blur(10px)}
+  #appsp.open{display:flex}
+  #appsp .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;overflow-y:auto;padding:4px 0}
+  #appsp .tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:44px;padding:12px;text-align:left;
+    border:1px solid #1d5c3b;border-radius:12px;background:#06150d;color:#d8ffe8;font-size:15px}
+  #appsp .tile .ic{font-size:24px;line-height:1}
+  #appsp .tile small{font-size:12px;color:#9ab}
+  #appsp .empty{color:#9ab;padding:16px 0}
   #bg{position:fixed;inset:0;width:100%;height:100%;border:0;z-index:0;pointer-events:none}
   body.show #bg{z-index:6;pointer-events:auto}
   #deckbar{display:none;position:fixed;left:50%;transform:translateX(-50%);z-index:2;gap:10px;
@@ -88,9 +98,9 @@
   #drawer{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);
     background:#010a06f2;backdrop-filter:blur(10px);transform:translateX(100%);transition:transform .25s ease}
   #drawer.open{transform:none}
-  #dbar{display:flex;justify-content:space-between;align-items:center;padding:10px 0;color:var(--g);letter-spacing:4px}
+  #dbar,#appsbar{display:flex;justify-content:space-between;align-items:center;padding:10px 0;color:var(--g);letter-spacing:4px}
   #dbar a{color:#8aa6ff;text-decoration:none;font-size:14px;letter-spacing:0;margin-left:14px}
-  #close{width:44px;height:44px;border:1px solid #1d5c3b;border-radius:12px;background:transparent;color:var(--g);font-size:20px}
+  #close,#appsx{width:44px;height:44px;border:1px solid #1d5c3b;border-radius:12px;background:transparent;color:var(--g);font-size:20px}
   #log{flex:1;overflow-y:auto;font-size:16px;line-height:1.4;-webkit-overflow-scrolling:touch}
   .l{margin:8px 0;padding:8px 12px;border-radius:12px;background:#06150d;border-left:4px solid var(--g);white-space:pre-wrap}
   .l.you{border-color:#e0b947;background:#14130a}
@@ -98,7 +108,11 @@
   label{font-size:14px;color:#9ab;display:block;margin:10px 0 14px}
 </style></head><body>
 <iframe id="bg" src="/faces/board/?embed=1" tabindex="-1" aria-hidden="true"></iframe>
-<div id="bar"><button id="menu" aria-label="Menu">&#9776;</button><span>JARVIS</span><i></i></div>
+<div id="bar"><button id="menu" aria-label="Menu">&#9776;</button><span>JARVIS</span><button id="appsb" aria-label="Apps" title="Apps"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button></div>
+<div id="appsp" role="dialog" aria-modal="true">
+  <div id="appsbar"><span>APPS</span><button id="appsx" aria-label="Close">&#10005;</button></div>
+  <div class="grid" id="appsg"></div>
+</div>
 <div id="missions"></div>
 <div id="mqueue"></div>
 <div id="mbrief" role="dialog" aria-modal="true"><div class="box">
@@ -358,6 +372,23 @@ $("#pMissions").onclick = () => setPref("mute_missions");
 
 $("#menu").onclick = () => $("#drawer").classList.add("open");
 $("#close").onclick = () => $("#drawer").classList.remove("open");
+$("#appsx").onclick = () => $("#appsp").classList.remove("open");
+$("#appsb").onclick = async () => {
+  const g = $("#appsg"), el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s !== undefined) e.textContent = s; return e; };
+  $("#appsp").classList.add("open");
+  g.replaceChildren(el("div", "empty", "Loading apps..."));
+  let apps;
+  try { apps = (await (await fetch("/apps", { cache: "no-store" })).json()).apps || []; }
+  catch (e) { return g.replaceChildren(el("div", "empty", "Could not load the app list.")); }
+  if (!apps.length) return g.replaceChildren(el("div", "empty", "No apps installed yet."));
+  g.replaceChildren(...apps.map(a => {
+    const t = el("button", "tile");
+    if (a.color) t.style.borderLeft = "4px solid " + a.color;
+    t.append(el("span", "ic", a.icon || "\u25A6"), el("b", "", a.name), el("small", "", a.description || ""));
+    t.onclick = () => { window.open("/popout.html?app=" + encodeURIComponent(a.id), "_blank"); $("#appsp").classList.remove("open"); };
+    return t;
+  }));
+};
 
 // A media element is not muted by the iPhone silent switch; iOS only lets it
 // play after a tap, so the first touch unlocks it with a silent clip.
