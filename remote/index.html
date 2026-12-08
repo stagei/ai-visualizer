@@ -19,9 +19,26 @@
   #deckbar button{height:40px;padding:0 16px;border-radius:20px;border:1px solid #1d5c3b;background:#06150dcc;
     color:var(--g);font-size:14px;letter-spacing:1px;backdrop-filter:blur(8px)}
   #deckbar #stopdeck{color:#ff8a80;border-color:#5c2a2a}
-  #bar,#stage,#tray,#row,#modes,#missions{position:relative;z-index:1}
-  #missions{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;-webkit-overflow-scrolling:touch}
-  #missions:empty{display:none}
+  #bar,#stage,#tray,#row,#modes,#missions,#mqueue{position:relative;z-index:1}
+  #missions,#mqueue{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;-webkit-overflow-scrolling:touch}
+  #missions:empty,#mqueue:empty{display:none}
+  /* queued missions: dormant pills under the active ones; the queue starts them */
+  #mqueue::before{content:"QUEUED";flex:none;align-self:center;font-size:9px;letter-spacing:2px;color:#5a6a72}
+  .mb.queued{opacity:.6;border-style:dashed;background:#06150d66}
+  .mb.queued .n{background:transparent;border:1px dashed #7fc9a0;color:#7fc9a0;font-size:10px;box-sizing:border-box}
+  .mb.queued b{color:#9fc8b0}
+  .rchip{flex:none;align-self:center;padding:6px 10px;border-radius:14px;border:1px dashed #e7c368;color:#e7c368;
+    background:#1a160866;font-size:11px;letter-spacing:1px;white-space:nowrap}
+  #mbrief{position:fixed;inset:0;z-index:7;display:none;align-items:center;justify-content:center;background:#000a;padding:18px}
+  #mbrief.on{display:flex}
+  #mbrief .box{width:100%;max-width:560px;max-height:80vh;display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:14px;
+    border:1px dashed #1d5c3b;background:#04100af2;box-sizing:border-box}
+  #mbrief .h{display:flex;align-items:center;gap:10px;color:#d8ffe8;font-weight:600}
+  #mbrief .h span{flex:1;min-width:0}
+  #mbrief #mbS{font-size:12px;color:#7fc9a0;letter-spacing:1px}
+  #mbrief pre{flex:1;min-height:0;overflow:auto;margin:0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.4;font-family:inherit;color:#c8d6d0}
+  #mbrief button{height:40px;border-radius:12px;border:1px solid #1d5c3b;background:transparent;color:var(--g);font-size:14px;padding:0 14px}
+  #mbrief #mbC{color:#ff8a80;border-color:#5c2a2a}
   .mb{flex:none;max-width:70vw;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:14px;
     border:1px solid #1d5c3b;background:#06150dcc;backdrop-filter:blur(8px);font-size:12px;line-height:1.25}
   .mb .n{width:22px;height:22px;border-radius:50%;background:var(--g);color:var(--bg);font-weight:700;
@@ -31,16 +48,33 @@
   .mb span.s{display:block;color:#7fc9a0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mb.done .n{background:#3ddc84}.mb.failed .n,.mb.lost .n{background:#ff8a80}.mb.stopped .n{background:#9ab}
   .mb button{border:0;background:transparent;color:#9ab;font-size:18px;padding:0 0 0 4px}
-  #modes{display:flex;justify-content:center;gap:10px;margin:2px 0 4px}
+  #modes{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 10px;margin:2px 0 4px}
   #modes button{height:34px;padding:0 14px;border-radius:17px;border:1px solid #1d5c3b;background:#06150dcc;
     color:var(--g);font-size:12px;letter-spacing:1px;backdrop-filter:blur(8px)}
   #modes button.on{color:#e7c368;border-color:#6a5420}
   #modes button,#deckbar button{display:inline-flex;align-items:center;gap:7px}
   .ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
   #drawer{z-index:5}
-  #stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-height:0;padding:0 6px 10px}
-  #status{text-align:center;min-height:1.4em;color:#7fc9a0;margin:0 0 8px;font-size:13px;letter-spacing:2px;text-transform:uppercase;text-shadow:0 0 8px #000}
-  #cap{max-height:26vh;overflow-y:auto;text-align:center;font-size:17px;line-height:1.45;color:#d8ffe8;max-width:520px;text-shadow:0 0 8px #000,0 0 14px #000}
+  #stage{flex:1;display:flex;flex-direction:column;align-items:center;min-height:0;padding:0 6px 4px}
+  #status{text-align:center;min-height:1.4em;color:#7fc9a0;margin:4px 0 0;font-size:13px;letter-spacing:2px;text-transform:uppercase;text-shadow:0 0 8px #000}
+  /* floating conversation lines: newest at the bottom, older ones pushed up and fading out near the top */
+  #float{flex:1;align-self:stretch;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+    overflow:hidden;pointer-events:none;
+    -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 18%);mask-image:linear-gradient(to bottom,transparent 0,#000 18%)}
+  .fl{flex:none;width:100%;max-width:560px;margin:0;padding:0 4px;overflow:hidden;max-height:0;text-align:center;
+    font-size:18px;line-height:1.45;letter-spacing:.2px;color:#e4fff0;
+    text-shadow:0 0 6px rgba(61,220,132,.6),0 0 18px rgba(61,220,132,.28),0 1px 2px #000;
+    opacity:0;transform:translateY(12px);filter:blur(5px);
+    transition:max-height .5s cubic-bezier(.22,.8,.24,1),margin .5s cubic-bezier(.22,.8,.24,1),
+      opacity .5s ease,transform .5s cubic-bezier(.22,.8,.24,1),filter .5s ease}
+  .fl.you{color:#fff0c4;font-size:16px;font-weight:500;
+    text-shadow:0 0 6px rgba(231,195,104,.6),0 0 18px rgba(231,195,104,.25),0 1px 2px #000}
+  .fl.in{opacity:1;transform:none;filter:none;margin:4px 0}
+  .fl.out{opacity:0;transform:translateY(-8px);filter:blur(4px);
+    transition:max-height .6s cubic-bezier(.22,.8,.24,1),margin .6s cubic-bezier(.22,.8,.24,1),
+      opacity .7s ease,transform .7s ease,filter .7s ease}
+  .fl.gone{margin:0}
+  @media (prefers-reduced-motion:reduce){.fl{transition-duration:.01s}}
   #tray{display:none;gap:8px;overflow-x:auto;padding:6px 0}
   #tray.show{display:flex}
   .chip{position:relative;flex:none;width:64px;height:64px;border-radius:10px;overflow:hidden;border:1px solid #1d5c3b}
@@ -66,11 +100,16 @@
 <iframe id="bg" src="/faces/board/?embed=1" tabindex="-1" aria-hidden="true"></iframe>
 <div id="bar"><button id="menu" aria-label="Menu">&#9776;</button><span>JARVIS</span><i></i></div>
 <div id="missions"></div>
-<div id="modes"><button id="pThink"></button><button id="pSilent"></button></div>
+<div id="mqueue"></div>
+<div id="mbrief" role="dialog" aria-modal="true"><div class="box">
+  <div class="h"><span id="mbT"></span><button id="mbX" aria-label="Close">&#10005;</button></div>
+  <div id="mbS"></div><pre id="mbB"></pre><button id="mbC">Cancel this mission</button>
+</div></div>
+<div id="modes"><button id="pThink"></button><button id="pSilent"></button><button id="pMissions"></button></div>
 <div id="deckbar"><button id="resume"></button><button id="stopdeck"></button></div>
 <div id="stage">
   <div id="status">Ready</div>
-  <div id="cap"></div>
+  <div id="float" aria-live="polite"></div>
 </div>
 <div id="tray"></div>
 <div id="row">
@@ -87,24 +126,188 @@
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
-const logEl = $("#log"), statusEl = $("#status"), capEl = $("#cap");
+const logEl = $("#log"), statusEl = $("#status"), floatEl = $("#float");
 let staged = [];
 let since = 0, session = "", feedSince = 0, playing = false, queue = [];
 
 function setStatus(t) { statusEl.textContent = t; }
-function addLine(kind, text) {
+function addLine(kind, text, local) {
   const d = document.createElement("div");
   d.className = "l " + kind; d.textContent = text;
   logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
-  if (kind !== "you" && kind !== "sys") {
-    capEl.textContent = text;
+  if (local) { sentHere.push({ text, t: Date.now() }); turnHere = true; replyOpen = false; floatLine(kind, text); return; }
+  if (!feedLive) return;              // history already in the feed at page load does not float
+  if (kind === "you") {
+    replyOpen = false;
+    if (wasSentHere(text)) turnHere = true; else { turnHere = false; floatLine("you", text); }
+  } else if (kind === "sys") {
+    if (text === "Interrupted.") hold.length = 0;   // barge-in: the held lines will never be spoken
+  } else {
+    sayLine(kind, text);
     // silent mode: a new reply opens the chat panel instead of being spoken
-    if (prefs.silent && feedLive && kind === "agent") $("#drawer").classList.add("open");
+    if (prefs.silent && kind === "agent") $("#drawer").classList.add("open");
   }
 }
 
-// Toggles shared with the voice line through /prefs (PC thinking sound, silent mode)
-const prefs = { mute_thinking: false, silent: false };
+// Floating lines: the user's line fades in above the entry field, Jarvis's lines stack
+// above it (pushing older ones up). Every line fades in over FADE_IN_MS, stays fully
+// visible for exactly LIFE_MS, then fades out on its own timer.
+// When the user's line leaves, its height collapses so Jarvis's lines glide down.
+const LIFE_MS = 7000, FADE_IN_MS = 500, FADE_MS = 700, MAX_LINES = 16;
+let youLine = null, replyChain = Promise.resolve();
+const sentHere = [];                  // lines sent from this page, so the feed echo does not float twice
+function wasSentHere(text) {
+  const now = Date.now();
+  while (sentHere.length && now - sentHere[0].t > 60000) sentHere.shift();
+  const i = sentHere.findIndex(s => s.text === "(image)" || text.includes(s.text));
+  if (i < 0) return false;
+  sentHere.splice(i, 1); return true;
+}
+function floatLine(kind, text) {
+  const el = document.createElement("div");
+  el.className = "fl " + (kind === "you" ? "you" : "jv");
+  el.textContent = text;
+  if (kind !== "you" && youLine && youLine.isConnected) floatEl.insertBefore(el, youLine);
+  else floatEl.appendChild(el);
+  if (kind === "you") youLine = el;
+  void el.offsetHeight;               // commit the collapsed state so the entry animates
+  el.style.maxHeight = el.scrollHeight + 4 + "px";
+  el.classList.add("in");
+  el._t = setTimeout(() => retire(el), FADE_IN_MS + LIFE_MS);
+  // once grown, drop the cap so a reflow (rotation, keyboard) never clips the text
+  setTimeout(() => { if (!el.classList.contains("out")) el.style.maxHeight = "none"; }, FADE_IN_MS + 100);
+  const live = [...floatEl.children].filter(c => !c.classList.contains("out"));
+  for (let i = 0; i < live.length - MAX_LINES; i++) retire(live[i]);
+}
+function retire(el) {
+  if (el.classList.contains("out")) return;
+  clearTimeout(el._t);
+  el.classList.add("out");
+  setTimeout(() => {
+    el.style.maxHeight = el.offsetHeight + "px"; void el.offsetHeight;
+    el.style.maxHeight = "0px"; el.classList.add("gone");
+    setTimeout(() => { el.remove(); if (youLine === el) youLine = null; }, 650);
+  }, FADE_MS);
+}
+function splitLines(text) {
+  return String(text).split(/\n+/)
+    .flatMap(s => s.replace(/([.!?\u2026]["'\u201d)\]]*)\s+(?=\S)/g, "$1\u0000").split("\u0000"))
+    .map(s => s.trim()).filter(Boolean);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function floatReply(text) { floatParts(splitLines(text)); }
+function floatParts(parts) {
+  replyChain = replyChain.then(async () => {
+    for (let i = 0; i < parts.length; i++) {
+      floatLine("agent", parts[i]);
+      if (i < parts.length - 1) await sleep(Math.min(1800, Math.max(700, parts[i].length * 28)));
+    }
+  });
+}
+
+// Speech sync. While this phone is the one speaking, Jarvis's lines are held until
+// the audio carrying them is actually playing, then floated sentence by sentence off
+// player.currentTime. The feed gets each sentence as the model streams it (long before
+// the voice); the clips from /remote/out carry no text. backtalk ships a reply's first
+// sentence alone and the rest in pairs (main.py speak_reply), mouth.say() one sentence
+// per clip, so a clip holds one or two of the held sentences: the count is fitted from
+// the clip's speech length, and the second sentence's start from the pauses in its PCM.
+// No audio on this phone: lines float straight away (floatParts), as before.
+const hold = [];                       // {text, first, at} waiting for their audio
+let turnHere = false, replyOpen = false, lastAudio = 0, cps = 15, clip = null;
+const LEAD_S = 0.08, NO_AUDIO_HERE_MS = 2500, NO_AUDIO_TURN_MS = 6000, LATE_TEXT_MS = 1500;
+function speechUnits(text) {           // the split mouth.py uses: [.!?] then whitespace
+  return String(text).replace(/([.!?])\s+/g, "$1\u0000").split("\u0000").map(s => s.trim()).filter(Boolean);
+}
+function speaksHere() { return $("#here").checked && !muted && !prefs.silent; }
+function sayLine(kind, text) {
+  const voiced = kind === "agent" || kind === "ask";     // perm lines are feed-only, never spoken
+  if (!voiced || !speaksHere() || !(turnHere || playing || queue.length)) { floatReply(text); return; }
+  const at = performance.now();
+  for (const s of speechUnits(text)) { hold.push({ text: s, first: !replyOpen, at }); replyOpen = true; }
+  if (clip && clip.lines === null && clip.t0) claim(clip);   // its clip is already playing
+}
+function flushHold() { if (hold.length) floatParts(hold.splice(0).map(h => h.text)); }
+
+// Voiced stretches of a 16-bit PCM WAV: {start, end, gaps:[{end, len}]} in seconds, or null.
+function speechMap(ab) {
+  try {
+    const v = new DataView(ab);
+    if (v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57415645) return null;
+    let p = 12, ch = 1, rate = 0, bits = 0, off = 0, len = 0;
+    while (p + 8 <= v.byteLength) {
+      const id = v.getUint32(p), n = v.getUint32(p + 4, true);
+      if (id === 0x666d7420) { ch = v.getUint16(p + 10, true); rate = v.getUint32(p + 12, true); bits = v.getUint16(p + 22, true); }
+      if (id === 0x64617461) { off = p + 8; len = Math.min(n, v.byteLength - off); break; }
+      p += 8 + n + (n & 1);
+    }
+    if (bits !== 16 || !rate || !off) return null;
+    const step = Math.round(rate * 0.02), frames = Math.floor(len / 2 / ch / step), rms = new Float32Array(frames);
+    let peak = 0;
+    for (let f = 0; f < frames; f++) {
+      let s = 0;
+      for (let i = 0; i < step; i++) { const x = v.getInt16(off + ((f * step + i) * ch) * 2, true); s += x * x; }
+      rms[f] = Math.sqrt(s / step); if (rms[f] > peak) peak = rms[f];
+    }
+    const thr = Math.max(150, peak * 0.07), segs = [];
+    for (let f = 0; f < frames; f++) {
+      if (rms[f] < thr) continue;
+      const last = segs[segs.length - 1];
+      if (last && f - last.e <= 6) last.e = f; else segs.push({ s: f, e: f });   // bridge pauses under 120 ms
+    }
+    if (!segs.length) return null;
+    return { start: segs[0].s * 0.02, end: (segs[segs.length - 1].e + 1) * 0.02,
+      gaps: segs.slice(1).map((g, i) => ({ end: g.s * 0.02, len: (g.s - segs[i].e - 1) * 0.02 })) };
+  } catch (e) { return null; }
+}
+
+// Bind the held sentences this clip speaks and when each one starts in it.
+function claim(c) {
+  if (!hold.length) return;
+  const vm = c.voice || { start: 0, end: c.dur || 0, gaps: [] }, span = Math.max(0.3, vm.end - vm.start);
+  let k = 1;
+  if (hold.length > 1 && !hold[0].first && !hold[1].first) {
+    const a = hold[0].text.length, b = a + 1 + hold[1].text.length;
+    if (Math.abs(Math.log(b / cps / span)) < Math.abs(Math.log(a / cps / span))) k = 2;
+  }
+  const lines = hold.splice(0, k), chars = lines.reduce((s, l) => s + l.text.length, 0);
+  if (vm.end > 0) cps = Math.min(24, Math.max(9, cps * 0.6 + (chars / span) * 0.4));
+  let before = 0, prev = vm.start;
+  c.lines = lines.map((l, i) => {
+    let at = vm.start;
+    if (i) {
+      const want = vm.start + span * before / chars;
+      let best = null, score = span * 0.3;   // a real sentence pause near where the words say it should be
+      for (const g of vm.gaps) {
+        const s = Math.abs(g.end - want) - 0.6 * g.len;
+        if (g.end > prev && s < score) { score = s; best = g; }
+      }
+      at = best ? best.end : want;
+    }
+    before += l.text.length + 1; prev = at;
+    return { text: l.text, at };
+  });
+}
+
+function syncTick() {
+  const now = performance.now();
+  if (clip && clip.t0) {
+    if (clip.lines === null && (clip.ended || now - clip.t0 > LATE_TEXT_MS)) clip.lines = [];   // no text came for it
+    if (clip.lines) {
+      const t = player.currentTime;
+      while (clip.lines.length && (clip.ended || t >= clip.lines[0].at - LEAD_S)) floatLine("agent", clip.lines.shift().text);
+    }
+  }
+  if (hold.length && !playing && !queue.length) {
+    // no audio arrived for them: this phone is not the one speaking, show them as text
+    const wait = turnHere ? NO_AUDIO_TURN_MS : NO_AUDIO_HERE_MS;
+    if (!speaksHere() || now - Math.max(hold[0].at, lastAudio) > wait) flushHold();
+  } else if (hold.length && !speaksHere()) flushHold();
+}
+setInterval(syncTick, 40);
+
+// Live audio toggles shared with the voice line through /prefs (.voice_prefs)
+const prefs = { mute_thinking: false, silent: false, mute_missions: false };
 let feedLive = false;   // true once the lines already in the feed have been loaded
 const svg = p => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 const ICON = {
@@ -123,10 +326,19 @@ function paintPrefs() {
   $("#pThink").classList.toggle("on", prefs.mute_thinking);
   setBtn($("#pSilent"), prefs.silent ? ICON.bellOff : ICON.bell, prefs.silent ? "Silent: on" : "Silent mode");
   $("#pSilent").classList.toggle("on", prefs.silent);
+  setBtn($("#pMissions"), prefs.mute_missions ? ICON.bellOff : ICON.bell, prefs.mute_missions ? "Mission voice: off" : "Mission voice: on");
+  $("#pMissions").classList.toggle("on", prefs.mute_missions);
+}
+// Silent mode drops whatever this phone still had queued or playing; turning
+// it off later never replays the missed speech.
+function silenceNow() {
+  if (!prefs.silent) return;
+  queue.length = 0;
+  if (!player.paused) { player.pause(); if (player.onended) player.onended(); }
 }
 paintPrefs();
 async function setPref(key) {
-  prefs[key] = !prefs[key]; paintPrefs();
+  prefs[key] = !prefs[key]; paintPrefs(); silenceNow();
   try {
     const r = await fetch("/prefs", { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: prefs[key] }) });
@@ -136,11 +348,13 @@ async function setPref(key) {
 async function pollPrefs() {
   try {
     const p = await (await fetch("/prefs", { cache: "no-store" })).json();
-    prefs.mute_thinking = !!p.mute_thinking; prefs.silent = !!p.silent; paintPrefs();
+    for (const k of Object.keys(prefs)) prefs[k] = !!p[k];
+    paintPrefs(); silenceNow();
   } catch (e) {}
 }
 $("#pThink").onclick = () => setPref("mute_thinking");
 $("#pSilent").onclick = () => setPref("silent");
+$("#pMissions").onclick = () => setPref("mute_missions");
 
 $("#menu").onclick = () => $("#drawer").classList.add("open");
 $("#close").onclick = () => $("#drawer").classList.remove("open");
@@ -215,7 +429,7 @@ async function send() {
   const txt = $("#txt"), text = txt.value.trim(), files = staged.splice(0);
   if (!text && !files.length) return;
   txt.value = ""; paintTray(); muted = false;
-  addLine("you", text || "(image)");
+  addLine("you", text || "(image)", true);
   setStatus("Sending...");
   try {
     const paths = [];
@@ -250,16 +464,23 @@ async function playNext() {
   if (playing || !queue.length) { if (!playing) { document.body.classList.remove("speak"); idle(); } return; }
   playing = true; document.body.classList.add("speak"); setStatus("Speaking...");
   const url = queue.shift();
+  let c = null;
   try {
     const blob = await (await fetch(url)).blob();
+    const voice = speechMap(await blob.arrayBuffer());
     const u = URL.createObjectURL(blob);
     player.src = u;
+    c = clip = { t0: 0, voice, dur: 0, lines: null, ended: false };
     await new Promise((res, rej) => {
       player.onended = res; player.onerror = rej;
+      // the clip is audibly starting: bind the sentences it carries
+      player.onplaying = () => { if (!c.t0 && player.src === u) { c.t0 = performance.now(); c.dur = player.duration || 0; claim(c); } };
       player.play().catch(rej);
     });
     URL.revokeObjectURL(u);
   } catch (e) { /* skip a bad clip */ }
+  if (c) { c.ended = true; syncTick(); if (clip === c) clip = null; }
+  lastAudio = performance.now();
   playing = false; playNext();
 }
 
@@ -267,34 +488,79 @@ const GLYPH = { done: "\u2713", failed: "\u2717", stopped: "\u25A0", lost: "!" }
 const GONE_S = 600;
 let mDismissed = new Set();
 try { mDismissed = new Set(JSON.parse(localStorage.getItem("avmDismissed") || "[]")); } catch (e) {}
+let briefId = "";
+async function openBrief(m) {
+  briefId = m.id;
+  $("#mbT").textContent = m.title || "mission";
+  $("#mbS").textContent = m.status === "queued"
+    ? "QUEUED \u00B7 #" + (m.pos || "?") + " in line" + (m.priority ? " \u00B7 priority " + m.priority : "") +
+      " \u00B7 starts by itself when the running self-edit mission ends"
+    : m.status.toUpperCase();
+  $("#mbB").textContent = m.task || "";
+  $("#mbC").style.display = m.status === "queued" ? "" : "none";
+  $("#mbrief").classList.add("on");
+  try {
+    const full = await (await fetch("/mission?id=" + encodeURIComponent(m.id), { cache: "no-store" })).json();
+    if (briefId === m.id && full && (full.brief || full.task)) $("#mbB").textContent = full.brief || full.task;
+  } catch (e) {}
+}
+function closeBrief() { briefId = ""; $("#mbrief").classList.remove("on"); }
+$("#mbX").onclick = closeBrief;
+$("#mbrief").onclick = e => { if (e.target.id === "mbrief") closeBrief(); };
+$("#mbC").onclick = async () => {
+  if (!briefId) return;
+  $("#mbC").disabled = true;
+  try {
+    const r = await fetch("/mission-cancel", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: briefId }) });
+    if (r.ok) closeBrief(); else $("#mbS").textContent = "Could not cancel (HTTP " + r.status + "); it may have started.";
+  } catch (e) { $("#mbS").textContent = "Could not cancel: " + e.message; }
+  $("#mbC").disabled = false;
+  pollMissions();
+};
 async function pollMissions() {
   try {
     const r = await (await fetch("/missions", { cache: "no-store" })).json();
     const now = r.now || Date.now() / 1000;
-    const box = $("#missions");
-    box.textContent = "";
-    for (const m of r.missions || []) {
-      const running = m.status === "running";
-      if (!running && (mDismissed.has(m.id) || now - (m.updated || 0) >= GONE_S)) continue;
+    const box = $("#missions"), qbox = $("#mqueue");
+    box.textContent = ""; qbox.textContent = "";
+    const all = r.missions || [];
+    const queued = all.filter(m => m.status === "queued").sort((a, b) => (a.pos || 99) - (b.pos || 99));
+    for (const m of all.filter(m => m.status !== "queued").concat(queued)) {
+      const running = m.status === "running", q = m.status === "queued";
+      if (!running && !q && (mDismissed.has(m.id) || now - (m.updated || 0) >= GONE_S)) continue;
       const mdl = (m.model || "").replace(/^claude-/, "");
       const b = document.createElement("div");
       b.className = "mb " + m.status;
-      const n = document.createElement("span"); n.className = "n"; n.textContent = GLYPH[m.status] || String(m.num || "?");
+      const n = document.createElement("span"); n.className = "n";
+      n.textContent = q ? "#" + (m.pos || "?") : GLYPH[m.status] || String(m.num || "?");
       const t = document.createElement("div"); t.className = "t";
       const t1 = document.createElement("b"); t1.textContent = m.title || m.task || "mission";
       const t2 = document.createElement("span"); t2.className = "s";
-      t2.textContent = (running ? (m.intent || "working...") : m.status) + (mdl ? " \u00B7 " + mdl : "");
+      t2.textContent = q ? (m.pos === 1 ? "queued \u00B7 next up" : "queued \u00B7 " + m.pos + " in line")
+        : (running ? (m.intent || "working...") : m.status) + (mdl ? " \u00B7 " + mdl : "");
       t.append(t1, t2); b.append(n, t);
+      b.onclick = () => openBrief(m);
       if (!running) {
-        const x = document.createElement("button"); x.textContent = "\u00D7"; x.setAttribute("aria-label", "dismiss");
-        x.onclick = () => {
+        const x = document.createElement("button"); x.textContent = "\u00D7";
+        x.setAttribute("aria-label", q ? "cancel" : "dismiss");
+        x.onclick = ev => {
+          ev.stopPropagation();
+          if (q) { openBrief(m); return; }   // cancel goes through the brief, one tap more
           mDismissed.add(m.id);
           try { localStorage.setItem("avmDismissed", JSON.stringify([...mDismissed].slice(-200))); } catch (e) {}
           b.remove();
         };
         b.append(x);
       }
-      box.append(b);
+      (q ? qbox : box).append(b);
+    }
+    if (r.restart_pending) {
+      const c = document.createElement("span"); c.className = "rchip";
+      const w = r.restart_pending.waiting || 0;
+      c.textContent = "\u21BB restart after " + w;
+      c.title = "Restart pending: it waits for " + w + " running mission" + (w === 1 ? "" : "s");
+      box.prepend(c);
     }
   } catch (e) {}
 }
@@ -311,7 +577,7 @@ async function pollOut() {
     const j = await r.json();
     for (const it of j.items || []) {
       since = Math.max(since, it.n);
-      if (hb && !muted && !queued.has(it.n)) { queued.add(it.n); queue.push(it.url); }
+      if (hb && !muted && !prefs.silent && !queued.has(it.n)) { queued.add(it.n); queue.push(it.url); lastAudio = performance.now(); }
     }
     if (queue.length) playNext();
   } catch (e) {}
