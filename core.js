@@ -727,7 +727,7 @@ const AV = (() => {
           } else {
             addLine(it.kind || "sys", it.text);
             // silent mode: a reply opens the panel instead of being spoken
-            if (prefs.silent && it.kind === "agent" && !firstLoad) setOpen(true);
+            if (A._silent && it.kind === "agent" && !firstLoad) setOpen(true);
           }
           fresh++;
         }
