@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily Plan</title>
+<style>
+  :root { --line:#12271c; --line2:#1c2f26; --ink:#e8f0f2; --dim:#5a6a72; --soft:#9fb8ad;
+          --g:#3ddc84; --amber:#e7c368; --red:#ff5d6c; --blue:#4fc3f7;
+          --mono:"SF Mono",Menlo,Consolas,monospace; --sans:system-ui,-apple-system,"Segoe UI",sans-serif; }
+  /* transparent so the face shows through when embedded in the face canvas */
+  html, body { margin: 0; min-height: 100%; background: transparent; color: var(--ink);
+               font: 13px/1.5 var(--sans); }
+  body { padding: 16px; box-sizing: border-box; max-width: 760px; }
+  * { box-sizing: border-box; }
+  h1 { margin: 0; font: normal 15px var(--mono); letter-spacing: .3em; color: var(--g); }
+  .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap;
+          border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 8px; }
+  .head .date { font-weight: 600; }
+  .head .built { margin-left: auto; font: 10px var(--mono); color: var(--dim); }
+  .grp { font: 10px var(--mono); letter-spacing: .2em; color: var(--dim); margin: 14px 0 6px; }
+  .grp small { letter-spacing: .05em; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .chipb { font: 11px var(--sans); padding: 3px 10px; border-radius: 12px; border: 1px solid var(--line2);
+           background: #04100acc; color: var(--soft); cursor: pointer; }
+  .chipb:hover, .chipb.on { color: var(--ink); border-color: var(--g); }
+  .chipb.warn { border-color: var(--amber); color: var(--amber); }
+  .chipb:disabled { opacity: .35; cursor: not-allowed; }
+  .src { display: flex; gap: 10px; flex-wrap: wrap; font: 10px var(--mono); color: var(--soft); }
+  .src span { white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: 1px; background: #6b7c84; }
+  .dot.ok { background: var(--g); } .dot.bad { background: var(--red); }
+  .srcerr { font: 11px var(--mono); color: #ffc9ce; border-left: 3px solid var(--red);
+            background: #1a080a99; padding: 4px 10px; margin: 6px 0; }
+  .tl { display: flex; flex-direction: column; gap: 4px; }
+  .tli { display: grid; grid-template-columns: 92px 1fr auto; gap: 8px; align-items: center; font-size: 12px;
+         padding: 5px 8px; border-left: 3px solid var(--g); background: #04100acc; border-radius: 0 6px 6px 0; }
+  .tli.past { opacity: .45; border-left-color: var(--dim); }
+  .tli .h { font: 11px var(--mono); color: var(--g); }
+  .tli .loc { color: var(--dim); font-size: 11px; }
+  .ab { display: inline-block; padding: 1px 6px; border-radius: 8px; font: 9px var(--mono); color: #02100a; margin-left: 3px; }
+  .box { border: 1px solid var(--line); background: #04100acc; border-radius: 8px; padding: 8px 12px; font-size: 12px; }
+  .empty { color: var(--dim); font-style: italic; }
+  .pri { margin: 3px 0; }
+  .pri .tag { font: 9px var(--mono); color: var(--amber); border: 1px solid #8a7536; border-radius: 8px; padding: 0 5px; margin-right: 4px; }
+  .pri .det { color: var(--dim); font-size: 11px; display: none; }
+  .pri.open .det { display: block; }
+  .pri b { font-weight: 500; cursor: pointer; }
+  .mrow { display: flex; gap: 6px; margin: 2px 0; font-size: 12px; }
+  .mrow .f { color: var(--soft); flex: 0 0 auto; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mrow .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .count { font: 18px var(--mono); color: var(--amber); margin-right: 6px; }
+  .smsbox { font: 12px var(--mono); white-space: pre-wrap; background: #0c0c0c; border: 1px solid #333;
+            border-radius: 12px; padding: 10px; color: #eee; }
+  .note { font-size: 11px; color: var(--dim); margin-top: 4px; }
+  .result { font: 11px var(--mono); margin-top: 6px; }
+  .result.ok { color: var(--g); } .result.bad { color: var(--red); }
+  #loading { color: var(--dim); font: 11px var(--mono); }
+</style>
+</head>
+<body>
+<div class="head"><h1>☀ DAILY PLAN</h1><span class="date" id="date"></span><span class="built" id="built"></span></div>
+<div class="chips">
+  <button class="chipb on" data-day="today">Today</button>
+  <button class="chipb" data-day="tomorrow">Tomorrow</button>
+  <button class="chipb" id="refresh">Refresh</button>
+  <span id="loading">Loading…</span>
+</div>
+<div class="src" id="src"></div>
+<div id="srcerr"></div>
+
+<div class="grp">APPOINTMENTS</div>
+<div class="tl" id="events"></div>
+
+<div class="grp">PRIORITIES <small>(from Active Priorities.md)</small></div>
+<div class="box" id="prios"></div>
+
+<div class="grp">IMPORTANT UNREAD</div>
+<div class="box" id="mail"></div>
+
+<div class="grp">SEND PLAN AS SMS <small>(preview)</small></div>
+<div class="chips">
+  <label class="note" style="margin:0"><input type="checkbox" id="redact" checked> Redact work titles</label>
+  <button class="chipb warn" id="send" disabled>Send SMS…</button>
+</div>
+<div class="smsbox" id="sms"></div>
+<div class="note" id="smsinfo"></div>
+<div class="result" id="sendres"></div>
+<script src="app.js"></script>
+</body>
+</html>

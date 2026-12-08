@@ -1,0 +1,10 @@
+{
+  "id": "plan",
+  "name": "Daily Plan",
+  "icon": "☀",
+  "entry": "index.html",
+  "popout": true,
+  "color": "#e7c368",
+  "group": "TODAY",
+  "description": "Today's appointments, priorities and important unread mail, with an SMS preview."
+}
