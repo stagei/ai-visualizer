@@ -264,7 +264,7 @@ const AV = (() => {
   A._stopSound = stopSound;
   function soundUpdate() {
     if (!audio || !A._sndWant) return;
-    const want = A._sndOn && !A._muteThinking && A.state === "thinking" && !raw.loading;
+    const want = A._sndOn && !A._muteThinking && !A._silent && A.state === "thinking" && !raw.loading;
     if (want && !playing) {
       playing = true;
       audio.currentTime = 0;
@@ -273,6 +273,45 @@ const AV = (() => {
       stopSound();
     }
   }
+
+  /* ---------------------- live audio toggles (/prefs) ---------------------- */
+  // One store for the chat header, the top-bar quick icons and the settings
+  // panel; the truth is backtalk's .voice_prefs, polled every 3 s so a flip
+  // from the phone, a spoken phrase or tools/audio_modes.py shows here too.
+  const AUDIO_PREFS = { mute_thinking: false, silent: false, mute_missions: false };
+  const prefsPainters = [];
+  let prefsTimer = null;
+  function applyPrefs() {
+    A._muteThinking = AUDIO_PREFS.mute_thinking;
+    A._silent = AUDIO_PREFS.silent;
+    if (A._muteThinking || A._silent) A._stopSound && A._stopSound();
+    if (A._silent) for (const v of document.querySelectorAll("video")) v.muted = true;
+    for (const f of prefsPainters) { try { f(AUDIO_PREFS); } catch (e) {} }
+  }
+  async function pollPrefs() {
+    try {
+      const p = await (await fetch("/prefs", { cache: "no-store" })).json();
+      for (const k of Object.keys(AUDIO_PREFS)) AUDIO_PREFS[k] = !!p[k];
+      applyPrefs();
+    } catch (e) {}
+  }
+  A.prefs = AUDIO_PREFS;
+  A.onPrefs = (f) => {
+    prefsPainters.push(f);
+    f(AUDIO_PREFS);
+    if (!prefsTimer) { pollPrefs(); prefsTimer = setInterval(pollPrefs, 3000); }
+  };
+  A.setPref = async (key, val) => {
+    const old = AUDIO_PREFS[key];
+    AUDIO_PREFS[key] = val === undefined ? !old : !!val;
+    applyPrefs();
+    try {
+      const r = await fetch("/prefs", { method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Chat-Key": A._chatKey || "" },
+        body: JSON.stringify({ [key]: AUDIO_PREFS[key] }) });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+    } catch (e) { AUDIO_PREFS[key] = old; applyPrefs(); }
+  };
 
   /* ------------------------------ shot harness ----------------------------- */
   // Runs the face's frame() deterministically (a synchronous burst of t ms).
@@ -446,10 +485,9 @@ const AV = (() => {
       pinBtn.innerHTML = btnLabel(CHAT_ICON.pin, pinned ? "PINNED" : "PIN");
       pinBtn.classList.toggle("on", pinned);
     }
-    // UI toggles shared with the voice line through /prefs
+    // UI toggles shared with the voice line through /prefs (A.onPrefs)
     const quietBtn = box.querySelector(".quiet"), silentBtn = box.querySelector(".silent");
-    const prefs = { mute_thinking: false, silent: false };
-    function paintPrefs() {
+    function paintPrefs(prefs) {
       quietBtn.innerHTML = btnLabel(prefs.mute_thinking ? CHAT_ICON.soundOff : CHAT_ICON.sound,
         prefs.mute_thinking ? "THINK SND: OFF" : "THINK SND: ON");
       quietBtn.classList.toggle("on", prefs.mute_thinking);
@@ -457,31 +495,8 @@ const AV = (() => {
         prefs.silent ? "SILENT: ON" : "SILENT");
       silentBtn.classList.toggle("on", prefs.silent);
     }
-    async function setPref(key) {
-      prefs[key] = !prefs[key];
-      if (key === "mute_thinking") {
-        A._muteThinking = prefs[key];
-        if (A._muteThinking) A._stopSound && A._stopSound();
-      }
-      paintPrefs();
-      try {
-        const r = await fetch("/prefs", { method: "POST", cache: "no-store",
-          headers: { "Content-Type": "application/json", "X-Chat-Key": A._chatKey || "" },
-          body: JSON.stringify({ [key]: prefs[key] }) });
-        if (!r.ok) throw new Error("HTTP " + r.status);
-      } catch (e) { prefs[key] = !prefs[key]; paintPrefs(); }
-    }
-    quietBtn.onclick = () => setPref("mute_thinking");
-    silentBtn.onclick = () => setPref("silent");
-    async function pollPrefs() {
-      try {
-        const p = await (await fetch("/prefs", { cache: "no-store" })).json();
-        prefs.mute_thinking = !!p.mute_thinking; prefs.silent = !!p.silent;
-        A._muteThinking = prefs.mute_thinking;
-        if (A._muteThinking) A._stopSound && A._stopSound();
-        paintPrefs();
-      } catch (e) {}
-    }
+    quietBtn.onclick = () => A.setPref("mute_thinking");
+    silentBtn.onclick = () => A.setPref("silent");
     function setOpen(v) {
       open = v;
       box.classList.toggle("open", v);
@@ -758,8 +773,7 @@ const AV = (() => {
     paintPin();
     paintTab();
     if (pinned) setOpen(true);
-    pollPrefs();
-    setInterval(pollPrefs, 3000);
+    A.onPrefs(paintPrefs);
     poll();
   }
 
@@ -833,6 +847,7 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
 }`;
 
   function presentInit() {
+    A.onPrefs(() => {});    // keeps A._silent live: silent mode mutes deck videos too
     const st = document.createElement("style");
     st.textContent = PRESENT_CSS;
     document.head.appendChild(st);
@@ -905,7 +920,7 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
       const v = p.querySelector("video");
       if (!v) return;
       if (!current) { v.pause(); v.muted = true; return; }
-      v.muted = !v.dataset.sound;
+      v.muted = !v.dataset.sound || !!A._silent;
       v.play().catch(() => {          // the browser refuses sound until the page was clicked
         v.muted = true;
         v.play().catch(() => {});
@@ -1042,6 +1057,13 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
 #avmission.done .dot{background:#4fc3f7}#avmission.done .pill{color:#4fc3f7}
 #avmission.failed .dot,#avmission.stopped .dot{background:#ff5d6c}
 #avmission.failed .pill,#avmission.stopped .pill{color:#ff5d6c}
+#avmission.queued .dot{background:none;border:1px dashed #9fb8ad;box-sizing:border-box}#avmission.queued .pill{color:#9fb8ad}
+#avmission .brief{display:none;margin:10px 14px 0;padding:8px 11px;border:1px dashed #2a3d35;border-radius:6px;white-space:pre-wrap;
+  word-break:break-word;max-height:40vh;overflow:auto;font-size:12px;color:#c8d6d0;background:rgba(255,255,255,.02)}
+#avmission .brief .k{display:block;font-size:9px;letter-spacing:.28em;color:#9fb8ad;margin-bottom:4px}
+#avmission.queued .brief{display:block}
+#avmission .ft .cx{display:none;color:#ff8a95;border-color:rgba(255,93,108,.4)}
+#avmission.queued .ft .cx{display:inline-block}
 @keyframes avmp{50%{opacity:.3;transform:scale(.7)}}
 #avmission .task{margin:8px 0 6px;font-size:14px;color:#eaf4f0;max-height:4.6em;overflow:hidden}
 #avmission .stats{display:flex;gap:14px;font-size:10px;letter-spacing:.14em;color:#5a6a72}
@@ -1106,12 +1128,23 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
 #avmissionbar .mb.running .t2{color:#7fd6a8}
 #avmissionbar .mb.done .ic{border-color:#4fc3f7;color:#4fc3f7}
 #avmissionbar .mb.failed .ic,#avmissionbar .mb.stopped .ic,#avmissionbar .mb.lost .ic{border-color:#ff5d6c;color:#ff5d6c}
+/* queued missions: dormant pills under the active ones, started by the queue */
+#avmissionbar .qd{font:9px ${CHAT_FONT};letter-spacing:.3em;color:#5a6a72;padding:2px 0 0 8px}
+#avmissionbar .mb.queued{opacity:.55;border-style:dashed;background:rgba(2,10,6,.4);color:#7d939c}
+#avmissionbar .mb.queued:hover{opacity:.95}
+#avmissionbar .mb.queued .ic{border-style:dashed;border-color:#3a4d45;color:#9fb8ad;font-size:12px}
+#avmissionbar .mb.queued .t1{color:#9fb8ad}
+#avmissionbar .mb.queued .dx{display:block;color:#ff8a95}
+#avmissionbar .rp{height:28px;padding:0 12px;border-radius:14px;border:1px dashed #e7c368;color:#e7c368;
+  background:rgba(231,195,104,.08);font:9px ${CHAT_FONT};letter-spacing:.18em;display:flex;align-items:center;gap:7px;cursor:default}
+#avmissionbar .rp::before{content:"\\21BB";font-size:13px;animation:avmp 2s ease-in-out infinite}
 #avmissionbar .mb.self::after{content:"";position:absolute;right:-2px;top:-2px;width:9px;height:9px;border-radius:50%;
   background:#8e7cc3;box-shadow:0 0 6px #8e7cc3}
 @keyframes avmspin{to{transform:rotate(360deg)}}
 @media (min-aspect-ratio:1001/1000){body:has(#avchat.open) #avmission{right:calc(clamp(300px,30vw,460px) + 1vw);transition:right .3s}}
 @media (max-aspect-ratio:1/1){#avmission{left:3vw;right:3vw;width:auto;top:2vh;bottom:12vh}
-  #avmissionbar{left:auto;right:12px;top:10px;bottom:auto;max-width:60vw;flex-flow:row wrap;justify-content:flex-end}}`;
+  #avmissionbar{left:auto;right:12px;top:10px;bottom:auto;max-width:60vw;flex-flow:row wrap;justify-content:flex-end}
+  #avmissionbar .qd{flex-basis:100%;text-align:right}}`;
 
 /* the settings gear, right of the logo: view and edit config with warnings */
 const SETTINGS_CSS = `
@@ -1121,6 +1154,16 @@ letter-spacing:normal;transition:box-shadow .3s,transform .5s,border-color .3s;p
 #avsetgear:hover{transform:rotate(60deg);border-color:#3ddc84;box-shadow:0 0 14px rgba(61,220,132,.7)}
 #avsetgear svg{width:16px;height:16px;fill:currentColor}
 #avsetgear.fixed{position:fixed;left:12px;top:12px;z-index:57;margin:0}
+.avquick{display:inline-flex;vertical-align:middle;margin-left:.6em;width:26px;height:26px;align-items:center;justify-content:center;
+background:rgba(2,10,6,.6);border:1px solid #1c2f26;border-radius:50%;color:#8fe8b8;cursor:pointer;padding:0;
+letter-spacing:normal;transition:box-shadow .3s,border-color .3s;pointer-events:auto}
+.avquick:hover{border-color:#3ddc84;box-shadow:0 0 14px rgba(61,220,132,.7)}
+.avquick.on{color:#e7c368;border-color:#8a7536}
+.avquick svg{width:15px;height:15px}
+.avquick.fixed{position:fixed;top:12px;z-index:57;margin:0}
+#avsettings .live{padding:0 16px 8px;border-bottom:1px solid rgba(61,220,132,.2)}
+#avsettings .fld button.tog{justify-self:start;min-width:70px}
+#avsettings .fld button.tog.on{color:#3ddc84;border-color:#1f6b42}
 #avsettings{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(0,6,3,.78);
 font:12px/1.5 ${CHAT_FONT};color:#c5dccf}
 #avsettings.on{display:flex}
@@ -1176,6 +1219,24 @@ function settingsInit() {
   gear.innerHTML = '<svg viewBox="0 0 24 24"><path d="M19.4 13a7.7 7.7 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.700 7.700 0 0 0 0 2l-2.100 1.600a.5.5 0 0 0-.1.6l2 3.500a.5.5 0 0 0 .6.2l2.500-1a7.400 7.400 0 0 0 1.700 1l.4 2.600a.5.5 0 0 0 .5.4h4a.5.5 0 0 0 .5-.4l.4-2.600a7.400 7.400 0 0 0 1.700-1l2.500 1a.5.5 0 0 0 .6-.2l2-3.500a.5.5 0 0 0-.1-.6zM12 15.500a3.500 3.500 0 1 1 0-7 3.500 3.500 0 0 1 0 7z"/></svg>';
   const logo = document.querySelector("#brand .t");
   if (logo) logo.appendChild(gear); else { gear.classList.add("fixed"); document.body.appendChild(gear); }
+  // top-bar quick icons right of the gear: think sound and silent mode, live
+  const quick = [["mute_thinking", "Thinking sound"], ["silent", "Silent mode"]].map(([key, name]) => {
+    const b = mk("button", "avquick");
+    b.dataset.key = key;
+    b.addEventListener("click", e => { e.stopPropagation(); A.setPref(key); });
+    if (logo) logo.appendChild(b); else { b.classList.add("fixed"); document.body.appendChild(b); }
+    return b;
+  });
+  quick.forEach((b, i) => { if (!logo) b.style.left = (46 + 34 * i) + "px"; });
+  function paintQuick(p) {
+    const [think, silent] = quick;
+    think.innerHTML = p.mute_thinking ? CHAT_ICON.soundOff : CHAT_ICON.sound;
+    think.classList.toggle("on", p.mute_thinking);
+    think.title = "Thinking sound: " + (p.mute_thinking ? "OFF" : "ON") + " (click to toggle)";
+    silent.innerHTML = p.silent ? CHAT_ICON.bellOff : CHAT_ICON.bell;
+    silent.classList.toggle("on", p.silent);
+    silent.title = "Silent mode: " + (p.silent ? "ON, text only" : "OFF, Jarvis speaks") + " (click to toggle)";
+  }
 
   const root = mk("div");
   root.id = "avsettings";
@@ -1183,14 +1244,39 @@ function settingsInit() {
   const hd = mk("div", "hd");
   const close = mk("button", "b", "CLOSE");
   hd.append(mk("span", "", "SETTINGS"), mk("span", "sp"), close);
+  // live audio toggles: take effect at once, no save, no restart
+  const live = mk("div", "live");
+  live.appendChild(mk("h3", "", "AUDIO (LIVE, NO RESTART)"));
+  const liveRows = [
+    ["silent", "Silent mode", "Jarvis speaks nothing, on the PC or the phone. Replies still show as text; missions and SMS keep working."],
+    ["mute_thinking", "Thinking sound", "The cue played while Jarvis thinks or works.", true],
+    ["mute_missions", "Mission announcements", "Spoken mission started/finished lines. They always show in the feed.", true],
+  ].map(([key, label, hint, inverted]) => {
+    const row = mk("div", "fld safe");
+    const lb = mk("div", "lb", label);
+    lb.appendChild(mk("small", "", key));
+    const b = mk("button", "b tog");
+    b.addEventListener("click", () => A.setPref(key));
+    row.append(lb, b, mk("div", "hint", hint));
+    live.appendChild(row);
+    return { key, b, inverted };
+  });
+  function paintLive(p) {
+    for (const r of liveRows) {
+      const on = r.inverted ? !p[r.key] : !!p[r.key];
+      r.b.textContent = on ? "ON" : "OFF";
+      r.b.classList.toggle("on", on);
+    }
+  }
   const body = mk("div", "body");
   const ft = mk("div", "ft");
   const msg = mk("span", "msg", "Changes take effect after Jarvis restarts. A .bak copy is kept.");
   const save = mk("button", "b", "SAVE CHANGES");
   ft.append(msg, save);
-  box.append(hd, body, ft);
+  box.append(hd, live, body, ft);
   root.appendChild(box);
   document.body.appendChild(root);
+  A.onPrefs(p => { paintQuick(p); paintLive(p); });
 
   let model = null;
   const inputs = [];   // {file, f, el, get, orig}
@@ -1339,8 +1425,11 @@ function settingsInit() {
     const fbBtn = mk("button", "", "SEND");
     fb.append(fbIn, fbBtn);
     const hide = mk("button", "", "HIDE");
-    ft.append(hide, mk("span", "", "SAY \u201CSTOP ALL MISSIONS\u201D TO ABORT"));
-    root.append(hd, feed, live, fb, ft);
+    const cancelBtn = mk("button", "cx", "CANCEL");
+    cancelBtn.title = "cancel this queued mission; it never starts";
+    ft.append(hide, cancelBtn, mk("span", "", "SAY \u201CSTOP ALL MISSIONS\u201D TO ABORT"));
+    const briefEl = mk("div", "brief");
+    root.append(hd, briefEl, feed, live, fb, ft);
     document.body.appendChild(root);
 
     let selId = "", open = false, pinned = true, started = 0, status = "", lastUpd = 0;
@@ -1377,6 +1466,7 @@ function settingsInit() {
     for (const ev of ["keydown", "keyup", "keypress"])
       fbIn.addEventListener(ev, e => e.stopPropagation());
     hide.addEventListener("click", closePanel);
+    cancelBtn.addEventListener("click", () => { if (selId) cancelQueued(selId); });
     xBtn.addEventListener("click", closePanel);
     pill.style.cursor = "pointer";
     pill.addEventListener("click", closePanel);
@@ -1390,7 +1480,14 @@ function settingsInit() {
       for (const [id, b] of badges) b.classList.toggle("sel", open && id === selId);
     }
     const GLYPH = { done: "\u2713", failed: "\u2717", stopped: "\u25A0", lost: "!" };
+    const qDiv = mk("div", "qd", "QUEUED");
+    const rpPill = mk("div", "rp");
+    let restartPend = null;
     function listUpdate(list) {
+      // active ones in start order, then the dormant queue in the order it starts
+      const queued = list.filter(m => m.status === "queued")
+        .sort((a, b) => (a.pos || 99) - (b.pos || 99));
+      list = list.filter(m => m.status !== "queued").concat(queued);
       order = list.map(m => m.id);
       const live = new Set(order);
       for (const [id, b] of badges) if (!live.has(id)) { b.remove(); badges.delete(id); }
@@ -1400,17 +1497,28 @@ function settingsInit() {
           b = mk("button", "mb");
           b.innerHTML = '<span class="ic"></span><span class="tx"><span class="t1"></span><span class="t2"></span></span><span class="dx" title="dismiss">\u00D7</span>';
           b.addEventListener("click", () => select(m.id));
-          b.querySelector(".dx").addEventListener("click", ev => { ev.stopPropagation(); dismiss([m.id]); });
+          // the badge outlives a status change: read the status it has now
+          b.querySelector(".dx").addEventListener("click", ev => {
+            ev.stopPropagation();
+            if (b.dataset.status === "queued") cancelQueued(m.id); else dismiss([m.id]);
+          });
           badges.set(m.id, b);
         }
+        if (m.status === "queued" && m === queued[0]) bar.appendChild(qDiv);
         bar.appendChild(b);                       // keeps start order
+        b.dataset.status = m.status;
         b.className = "mb " + m.status + (m.self ? " self" : "") + (open && m.id === selId ? " sel" : "");
-        b.querySelector(".ic").textContent = GLYPH[m.status] || String(m.num || i + 1);
+        const q = m.status === "queued";
+        b.querySelector(".ic").textContent = q ? "#" + (m.pos || "?") : GLYPH[m.status] || String(m.num || i + 1);
+        b.querySelector(".dx").title = q ? "cancel (never starts)" : "dismiss";
         b.querySelector(".t1").textContent = m.title || m.task || "mission";
         const mdl = (m.model || "").replace(/^claude-/, "");
-        b.querySelector(".t2").textContent = (m.status === "running"
-          ? (m.intent || "working...") : m.status) + (mdl ? " \u00B7 " + mdl : "");
+        b.querySelector(".t2").textContent = q
+          ? (m.pos === 1 ? "queued \u00B7 next up" : "queued \u00B7 " + m.pos + " in line") +
+            (m.priority ? " \u00B7 prio " + m.priority : "")
+          : (m.status === "running" ? (m.intent || "working...") : m.status) + (mdl ? " \u00B7 " + mdl : "");
         b.title = (m.title || m.task || "mission") + " \u2014 " + m.status +
+          (q ? " #" + (m.pos || "?") + "; starts by itself when the running self-edit mission ends" : "") +
           (m.intent ? "\n" + m.intent : "") + "\nmodel " + (m.model || "?") + " \u00B7 tools " + (m.tools || 0);
         if (!known.has(m.id)) {
           known.add(m.id);
@@ -1421,7 +1529,14 @@ function settingsInit() {
       firstList = false;
       const run = list.filter(m => m.status === "running" && m.model);
       modelTag.textContent = run.map(m => "#" + (m.num || "?") + " " + m.model.replace(/^claude-/, "")).join("   ");
-      if (list.some(m => m.status !== "running")) bar.appendChild(clr); else clr.remove();
+      if (!queued.length) qDiv.remove();
+      if (list.some(m => m.status !== "running" && m.status !== "queued")) bar.appendChild(clr); else clr.remove();
+      if (restartPend) {
+        const n = restartPend.waiting || 0;
+        rpPill.textContent = "RESTART PENDING \u2014 waits for " + n + " mission" + (n === 1 ? "" : "s");
+        rpPill.title = "Restart-Jarvis was asked for while missions ran; it fires by itself when they finish.";
+        bar.appendChild(rpPill);
+      } else rpPill.remove();
       if (open && selId && !live.has(selId)) { open = false; setOn(false); }
     }
     // Finished missions leave the bar after ten minutes, or when dismissed (kept in this browser).
@@ -1439,17 +1554,29 @@ function settingsInit() {
       try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed].slice(-200))); } catch (e) { /* private mode */ }
       listUpdate(visible(lastList, lastNow));
     }
+    async function cancelQueued(id) {
+      try {
+        const r = await fetch("/mission-cancel", { method: "POST", cache: "no-store",
+          headers: { "Content-Type": "application/json", "X-Chat-Key": A._chatKey || "" },
+          body: JSON.stringify({ id }) });
+        if (r.ok) {
+          lastList = lastList.filter(m => m.id !== id);
+          listUpdate(visible(lastList, lastNow));
+        }
+      } catch (e) { /* server restarting */ }
+    }
     function visible(list, now) {
-      return list.filter(m => m.status === "running" ||
+      return list.filter(m => m.status === "running" || m.status === "queued" ||
         (!dismissed.has(m.id) && now - (m.updated || 0) < GONE_AFTER_S));
     }
     const clr = mk("button", "clr", "CLEAR FINISHED");
-    clr.addEventListener("click", () => dismiss(lastList.filter(m => m.status !== "running").map(m => m.id)));
+    clr.addEventListener("click", () => dismiss(lastList.filter(m => m.status !== "running" && m.status !== "queued").map(m => m.id)));
     async function listPoll() {
       try {
         const r = await (await fetch("/missions", { cache: "no-store" })).json();
         lastList = r.missions || [];
         lastNow = r.now || Date.now() / 1000;
+        restartPend = r.restart_pending || null;
         listUpdate(visible(lastList, lastNow));
       } catch (e) { /* server restarting */ }
       setTimeout(listPoll, 2000);
@@ -1494,9 +1621,14 @@ function settingsInit() {
           started = m.started || 0;
           lastUpd = m.updated || 0;
           status = m.status || "";
-          root.classList.remove("running", "done", "failed", "stopped", "lost");
+          root.classList.remove("running", "done", "failed", "stopped", "lost", "queued", "cancelled");
           root.classList.add(status);
-          stat.textContent = status.toUpperCase();
+          stat.textContent = status === "queued" ? "QUEUED" + (m.priority ? " \u00B7 PRIO " + m.priority : "") : status.toUpperCase();
+          if (status === "queued" && briefEl.dataset.id !== m.id) {
+            briefEl.dataset.id = m.id;
+            briefEl.textContent = "";
+            briefEl.append(mk("span", "k", "BRIEF \u2014 WAITING IN THE QUEUE"), document.createTextNode(m.brief || m.task || ""));
+          }
           fb.style.display = status === "running" ? "flex" : "none";
           taskEl.textContent = m.title && m.title !== m.task ? m.title + " \u2014 " + (m.task || "") : (m.task || "");
           toolsEl.textContent = "";

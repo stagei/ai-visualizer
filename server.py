@@ -158,7 +158,7 @@ PRESENT = BUS / ".voice_present"
 MISSION = BUS / ".voice_mission"
 PRESENT_IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}  # no svg: it can carry script
 PRESENT_VIDEO_TYPES = {".mp4", ".webm"}
-PREF_KEYS = ("mute_thinking", "silent")  # UI toggles the voice line reads from .voice_prefs
+PREF_KEYS = ("mute_thinking", "silent", "mute_missions")  # live audio toggles the voice line reads from .voice_prefs
 PRESENT_AUDIO_TYPES = {".wav"}  # narration clips rendered by present.py
 _inbox_lock = threading.Lock()
 
@@ -297,14 +297,68 @@ def read_missions():
         dirs = []
     for d in dirs:
         m = _load_mission(d)
-        if m and (m["status"] == "running"
-                  or time.time() - m.get("updated", 0) < 24 * 3600):
+        if not m or m["status"] == "cancelled":
+            continue
+        if m["status"] in ("running", "queued") \
+                or time.time() - m.get("updated", 0) < 24 * 3600:
             out.append({k: m.get(k) for k in (
                 "id", "title", "task", "status", "started", "updated",
-                "tools", "explanations", "intent", "self", "model")})
+                "tools", "explanations", "intent", "self", "model",
+                "priority", "queued_at", "from_queue")})
             out[-1]["num"] = nums.get(d.name)
     out.sort(key=lambda m: m.get("started") or 0)
-    return json.dumps({"missions": out, "now": time.time()}).encode()
+    # the order backtalk's mission.queue_list starts them in
+    q = sorted((m for m in out if m["status"] == "queued"),
+               key=lambda m: (-int(m.get("priority") or 0),
+                              m.get("queued_at") or 0, m["id"]))
+    for pos, m in enumerate(q, 1):
+        m["pos"] = pos
+    return json.dumps({"missions": out, "now": time.time(),
+                       "restart_pending": _restart_pending(out)}).encode()
+
+
+def _restart_pending(missions):
+    """Restart-Jarvis.ps1 left a deferred restart: it fires (from the
+    mission queue) once no mission is running."""
+    try:
+        r = json.loads((MISSION / "restart_pending.json").read_text(
+            encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        r = {}
+    r = r if isinstance(r, dict) else {}
+    return {"requested": r.get("requested"),
+            "waiting": sum(1 for m in missions if m["status"] == "running")}
+
+
+class _QueueLock:
+    """The same O_EXCL file lock backtalk's mission queue uses, so a
+    cancel here never races the queue starting that mission."""
+
+    def __enter__(self):
+        self.path = MISSION / "queue.lock"
+        t0 = time.time()
+        while True:
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > 30:
+                        self.path.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.time() - t0 > 10:
+                    raise TimeoutError("queue lock busy")
+                time.sleep(0.05)
+
+    def __exit__(self, *a):
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
 
 
 def read_mission(mid):
@@ -315,12 +369,19 @@ def read_mission(mid):
 
 
 def read_prefs():
+    # a key .voice_prefs lacks falls back to backtalk.json audio_defaults
     try:
         data = json.loads((BUS / ".voice_prefs").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
-    return {k: bool(data.get(k)) for k in PREF_KEYS}
+    try:
+        dflt = json.loads((BUS / "backtalk.json").read_text(
+            encoding="utf-8")).get("audio_defaults") or {}
+    except (OSError, ValueError, AttributeError):
+        dflt = {}
+    dflt = dflt if isinstance(dflt, dict) else {}
+    return {k: bool(data[k] if k in data else dflt.get(k)) for k in PREF_KEYS}
 
 
 def safe_upload_name(raw):
@@ -539,6 +600,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._mission_say()
             elif path == "/mission-dismiss":
                 self._mission_dismiss()
+            elif path == "/mission-cancel":
+                self._mission_cancel()
             else:
                 self._say()
         except ConnectionError:
@@ -661,10 +724,46 @@ class Handler(BaseHTTPRequestHandler):
             return
         d = MISSION / mid
         m = _load_mission(d) if re.fullmatch(r"\d{6,20}", mid) else None
-        if not m or m.get("status") == "running":
+        if not m or m.get("status") in ("running", "queued"):
             self._send(b'{"error":"not closable"}', "application/json", 409)
             return
         (d / "dismissed").write_text("1")
+        self._send(b'{"ok":true}', "application/json")
+
+    def _mission_cancel(self):
+        # the cancel button on a queued (dormant) mission: it never starts.
+        # The stop file is what backtalk's queue honours; the status flip
+        # makes the face show it at once.
+        if self._locked_out():
+            return
+        n = self._content_length()
+        if n <= 0 or n > 4096:
+            self._send(b'{"error":"bad length"}', "application/json", 413)
+            return
+        try:
+            mid = str(json.loads(self.rfile.read(n))["id"])
+        except (ValueError, KeyError, TypeError):
+            self._send(b'{"error":"bad json"}', "application/json", 400)
+            return
+        if not re.fullmatch(r"\d{6,20}", mid):
+            self._send(b'{"error":"bad id"}', "application/json", 400)
+            return
+        d = MISSION / mid
+        with _QueueLock():
+            m = _load_mission(d)
+            if not m or m.get("status") != "queued":
+                self._send(b'{"error":"not queued"}', "application/json", 409)
+                return
+            (d / "stop").write_text("stop")
+            m["status"] = "cancelled"
+            m["updated"] = time.time()
+            evs = m.setdefault("events", [])
+            evs.append({"n": max([e.get("n", 0) for e in evs] or [0]) + 1,
+                        "t": time.time(), "kind": "status",
+                        "text": "Cancelled from the face before it started."})
+            tmp = d / "mission.json.c.tmp"
+            tmp.write_text(json.dumps(m), encoding="utf-8")
+            os.replace(tmp, d / "mission.json")
         self._send(b'{"ok":true}', "application/json")
 
     def _prefs(self):
@@ -688,7 +787,14 @@ class Handler(BaseHTTPRequestHandler):
                 prefs[k] = bool(body[k])
         tmp = BUS / ".voice_prefs.tmp"
         tmp.write_text(json.dumps(prefs), encoding="utf-8")
-        os.replace(tmp, BUS / ".voice_prefs")
+        for i in range(20):
+            try:
+                os.replace(tmp, BUS / ".voice_prefs")
+                break
+            except PermissionError:      # a reader holds it open (Windows)
+                if i == 19:
+                    raise
+                time.sleep(0.05)
         self._send(json.dumps(prefs).encode(), "application/json")
 
     def _upload(self):
