@@ -51,9 +51,9 @@ SAY_MAX_BYTES = 16384
 # config, the scripts and the dot-files of the bus out of reach.
 GET_PREFIXES = ("/faces/", "/assets/")
 GET_EXACT = {"/", "/index.html", "/core.js", "/state", "/config", "/feed",
-             "/present", "/prefs", "/missions"}
+             "/present", "/prefs", "/missions", "/mission"}
 GET_PRESENT_MEDIA = "/present/media/"
-POST_EXACT = {"/say", "/upload", "/prefs"}
+POST_EXACT = {"/say", "/upload", "/prefs", "/mission-cancel"}
 BLOCKED_SUFFIXES = {".py", ".json", ".md", ".bat", ".sh", ".enc", ".example"}
 
 
@@ -81,6 +81,39 @@ REMOTE = BUS / ".voice_remote"
 REMOTE_IN = REMOTE / "in"
 REMOTE_OUT = REMOTE / "out"
 UP_PORT = int(SITE.get("port", 8790))
+
+
+# ---------- voice trace (backtalk/vtrace.py writes the same file) ----------
+
+def _trace_cfg():
+    try:
+        c = json.loads((BUS / "backtalk.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        c = {}
+    p = c.get("voice_trace_file") or str(BUS.resolve().parent / "logs"
+                                         / "voice-trace.jsonl")
+    return bool(c.get("voice_trace", True)), Path(os.path.expandvars(p))
+
+
+TRACE_ON, TRACE_FILE = _trace_cfg()
+_trace_lock = threading.Lock()
+_gw = {"poll": 0.0, "hb": 0.0, "seen_n": 0}
+
+
+def trace(event, **fields):
+    """One JSON line per gateway event. Metadata only, never text or
+    cookies. Appends only; backtalk rotates the file."""
+    if not TRACE_ON:
+        return
+    try:
+        rec = {"t": round(time.time(), 3), "src": "gateway", "ev": event}
+        rec.update(fields)
+        with _trace_lock:
+            TRACE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(TRACE_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+    except Exception:
+        pass
 
 
 # ---------- password and cookie ----------
@@ -319,7 +352,8 @@ class Gateway(BaseHTTPRequestHandler):
                 f"{COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict"})
         if not self._authed():
             if path.startswith("/remote/") or path in GET_EXACT:
-                api = path in ("/state", "/config", "/feed", "/present", "/prefs", "/missions") \
+                api = path in ("/state", "/config", "/feed", "/present", "/prefs", "/missions",
+                               "/mission") \
                     or path.startswith("/remote/out")
                 if api:
                     return self._json({"error": "login"}, 401)
@@ -356,6 +390,12 @@ class Gateway(BaseHTTPRequestHandler):
                     (REMOTE / "last_phone").write_text(str(time.time()))
                 except OSError:
                     pass
+                now = time.time()
+                trace("say_received",
+                      bytes=int(self.headers.get("Content-Length") or 0),
+                      hb_age=round(now - _gw["hb"], 2) if _gw["hb"] else None,
+                      poll_age=(round(now - _gw["poll"], 2)
+                                if _gw["poll"] else None))
             return self._proxy("POST", path)
         self._send(b"not found", "text/plain", 404)
 
@@ -394,6 +434,7 @@ class Gateway(BaseHTTPRequestHandler):
         REMOTE_IN.mkdir(parents=True, exist_ok=True)
         # a spoken line from the phone counts like a typed one: answer there, keep the PC quiet
         (REMOTE / "last_phone").write_text(str(time.time()))
+        trace("audio_received", bytes=len(body))
         name = f"{int(time.time() * 1000):015d}-{secrets.token_hex(3)}.wav"
         tmp = REMOTE_IN / (name + ".part")
         tmp.write_bytes(body)
@@ -406,7 +447,20 @@ class Gateway(BaseHTTPRequestHandler):
             since = int((q.get("since") or ["0"])[0])
         except ValueError:
             since = 0
-        if (q.get("hb") or [""])[0] == "1":
+        hb = (q.get("hb") or [""])[0] == "1"
+        now = time.time()
+        # Only transitions are traced (a page polls every 0.7s): a poll or
+        # heartbeat arriving after a silence says the page was suspended
+        # (iOS: Siri, keyboard, lock screen, app switch) or the box was off.
+        if _gw["poll"] and now - _gw["poll"] > 3.0:
+            trace("page_resume", gap=round(now - _gw["poll"], 2), hb=hb)
+        if hb and _gw["hb"] and now - _gw["hb"] > 3.0:
+            trace("hb_resume", gap=round(now - _gw["hb"], 2))
+        elif hb and not _gw["hb"]:
+            trace("hb_first")
+        _gw["poll"] = now
+        if hb:
+            _gw["hb"] = now
             REMOTE.mkdir(parents=True, exist_ok=True)
             (REMOTE / "active").write_text(str(time.time()))
         items = []
@@ -417,6 +471,11 @@ class Gateway(BaseHTTPRequestHandler):
                     items.append({"n": n, "url": f"/remote/out/{p.name}"})
         except (OSError, ValueError):
             pass
+        fresh = [it["n"] for it in items if it["n"] > _gw["seen_n"]]
+        if fresh and since:
+            _gw["seen_n"] = max(fresh)
+            trace("out_listed", since=since, n=len(items), new=len(fresh),
+                  hb=hb)
         self._json({"items": items[:50]})
 
     def _remote_wav(self, name):
@@ -424,7 +483,9 @@ class Gateway(BaseHTTPRequestHandler):
             return self._send(b"not found", "text/plain", 404)
         p = REMOTE_OUT / name
         if not p.is_file():
+            trace("wav_missing", wav=name)
             return self._send(b"not found", "text/plain", 404)
+        trace("wav_fetched", wav=name)
         self._send(p.read_bytes(), "audio/wav")
 
     # -- proxy to the local face server
