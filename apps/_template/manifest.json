@@ -1,0 +1,9 @@
+{
+  "id": "__ID__",
+  "name": "__NAME__",
+  "icon": "__ICON__",
+  "entry": "index.html",
+  "popout": true,
+  "color": "#4cc9f0",
+  "description": "One line on what this app does."
+}
