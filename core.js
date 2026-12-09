@@ -701,7 +701,13 @@ const AV = (() => {
       paintTab();
     });
 
+    // One tick that throws anywhere (not just in the fetch) must never stop
+    // the loop: that froze COMMS until the page was reloaded.
     async function poll() {
+      try { await pollOnce(); } catch (e) { /* next tick */ }
+      setTimeout(poll, CHAT_POLL_MS);
+    }
+    async function pollOnce() {
       try {
         // a hung request must not stall the loop: abort it and try again next tick
         const r = await fetch(`/feed?session=${encodeURIComponent(session)}&since=${since}`,
@@ -767,7 +773,6 @@ const AV = (() => {
       } else {
         idleSince = null;
       }
-      setTimeout(poll, CHAT_POLL_MS);
     }
 
     paintPin();
