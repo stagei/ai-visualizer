@@ -1,0 +1,53 @@
+/* Shared look for Jarvis apps (served at /apps/_lib/jarvis-app.css).
+   Transparent page so the face shows through when embedded; HUD green like
+   the face's chat bar and settings. Touch targets are at least 44 px. */
+:root {
+  --ja-green: #3ddc84; --ja-amber: #e7c368; --ja-red: #ff5d6c; --ja-cyan: #4cc9f0;
+  --ja-text: #c5dccf; --ja-bright: #eaf4f0; --ja-dim: #7d8f87; --ja-line: #1c2f26;
+  --ja-panel: rgba(3, 12, 8, .82); --ja-panel2: rgba(4, 16, 10, .9);
+  --ja-font: 'SF Mono', Menlo, Consolas, monospace;
+}
+html, body { margin: 0; min-height: 100%; background: transparent; color: var(--ja-text);
+  font: 13px/1.5 var(--ja-font); }
+body { box-sizing: border-box; padding: 14px; }
+body[data-popout="1"] { padding: 28px 32px 90px; }
+*, *::before, *::after { box-sizing: inherit; }
+h1, h2, h3 { color: var(--ja-bright); font-weight: 600; letter-spacing: .18em; text-transform: uppercase; }
+h1 { font-size: 15px; margin: 0 0 12px; }
+h2 { font-size: 12px; margin: 18px 0 8px; color: var(--ja-green); }
+h3 { font-size: 11px; margin: 12px 0 6px; }
+a { color: var(--ja-cyan); }
+.ja-dim { color: var(--ja-dim); }
+.ja-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ja-grow { flex: 1; min-width: 0; }
+.ja-card { background: var(--ja-panel); border: 1px solid var(--ja-line); border-radius: 6px; padding: 12px; margin: 0 0 10px; }
+.ja-card.on, .ja-card:focus-within { border-color: #1f6b42; }
+.ja-btn { min-height: 44px; min-width: 44px; padding: 0 14px; background: var(--ja-panel2); color: var(--ja-text);
+  border: 1px solid var(--ja-line); border-radius: 4px; font: 11px var(--ja-font); letter-spacing: .14em;
+  text-transform: uppercase; cursor: pointer; }
+.ja-btn:hover, .ja-btn:focus-visible { color: var(--ja-bright); border-color: var(--ja-green); outline: none; }
+.ja-btn.primary { border-color: #1f6b42; color: var(--ja-green); }
+.ja-btn.danger { border-color: #6b1f2a; color: var(--ja-red); }
+.ja-btn:disabled { opacity: .4; cursor: default; }
+.ja-btn.sm { min-height: 32px; padding: 0 10px; font-size: 10px; }
+input.ja-in, select.ja-in, textarea.ja-in { min-height: 44px; width: 100%; padding: 8px 10px; background: rgba(0, 0, 0, .45);
+  color: var(--ja-bright); border: 1px solid var(--ja-line); border-radius: 4px; font: 13px var(--ja-font); }
+input.ja-in:focus, select.ja-in:focus, textarea.ja-in:focus { border-color: var(--ja-green); outline: none; }
+input[type=range].ja-range { width: 100%; min-height: 44px; accent-color: var(--ja-green); }
+.ja-tag { display: inline-block; padding: 1px 7px; border: 1px solid var(--ja-line); border-radius: 10px;
+  font-size: 10px; letter-spacing: .08em; color: var(--ja-dim); }
+.ja-tag.ok { color: var(--ja-green); border-color: #1f6b42; }
+.ja-tag.warn { color: var(--ja-amber); border-color: #6b5a1f; }
+.ja-tag.bad { color: var(--ja-red); border-color: #6b1f2a; }
+.ja-list { list-style: none; margin: 0; padding: 0; }
+.ja-list > li { border-bottom: 1px solid var(--ja-line); padding: 10px 4px; min-height: 44px; }
+.ja-list > li.click { cursor: pointer; }
+.ja-list > li.click:hover { background: rgba(61, 220, 132, .06); }
+.ja-empty { padding: 24px 8px; color: var(--ja-dim); letter-spacing: .1em; text-align: center; }
+.ja-mono { white-space: pre-wrap; word-break: break-word; }
+#ja-toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 99; display: none; gap: 10px;
+  align-items: center; padding: 8px 10px 8px 14px; background: rgba(3, 12, 8, .97); border: 1px solid var(--ja-green);
+  border-radius: 4px; color: var(--ja-bright); box-shadow: 0 0 20px rgba(61, 220, 132, .25); max-width: 92vw; }
+#ja-toast.on { display: flex; }
+#ja-toast.bad { border-color: var(--ja-red); }
+@media (max-width: 640px) { body { padding: 10px; } body[data-popout="1"] { padding: 14px 12px 80px; } }

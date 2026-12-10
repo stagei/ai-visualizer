@@ -370,6 +370,7 @@ const AV = (() => {
   font-size:11px;letter-spacing:.12em;padding:0}
 #avchat .m.pending{opacity:.45}
 #avchat .m.lost{opacity:.6;border-color:#6b2323}
+#avchat .m.hist{opacity:.7}
 #avchat .askbar{display:none;padding:10px 16px;border-top:1px solid #4a3d1e;
   background:#1a1508;color:#f3dc9a;font-size:12px}
 #avchat .askbar.show{display:block}
@@ -505,11 +506,42 @@ const AV = (() => {
       paintTab();
     }
     function scrollEnd() { logEl.scrollTop = logEl.scrollHeight; }
-    function addLine(kind, text, extra) {
+
+    /* ---- black box: nothing shows in this panel without a log entry ----
+       Feed lines are logged by the voice line as it shows them (their
+       `key`); lines only this panel makes are logged here as "display";
+       typed lines are logged as "submit" before anything else runs. After
+       every render, verify() hands the server every shown-but-unverified
+       line, and the server logs any it can't find, flagged recovered. */
+    const pageId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    let localN = 0;
+    const rendered = new Set();
+    function chatlog(body, ms = 4000) {
+      return fetch("/chatlog", {
+        method: "POST", cache: "no-store", signal: AbortSignal.timeout(ms),
+        headers: { "Content-Type": "application/json", "X-Chat-Key": A._chatKey || "" },
+        body: JSON.stringify(body) }).then(r => r.ok ? r.json() : null).catch(() => null);
+    }
+    async function verify() {
+      const els = [...logEl.querySelectorAll(":scope > .m[data-key]:not([data-ok])")];
+      if (!els.length) return;
+      const items = els.map(d => ({ key: d.dataset.key, kind: d.dataset.kind,
+                                    text: d.dataset.text }));
+      const j = await chatlog({ op: "verify", items });
+      if (j && j.ok) for (const d of els) d.dataset.ok = "1";
+    }
+    function addLine(kind, text, extra, key) {
       const nearEnd = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
       const d = document.createElement("div");
       d.className = "m " + kind + (extra ? " " + extra : "");
       d.textContent = text;
+      if (!key) {
+        key = `panel:${pageId}:${++localN}`;
+        chatlog({ op: "display", key, kind, text: String(text) })
+          .then(j => { if (j && j.ok) d.dataset.ok = "1"; });
+      }
+      rendered.add(key);
+      d.dataset.key = key; d.dataset.kind = kind; d.dataset.text = String(text);
       logEl.appendChild(d);
       while (logEl.children.length > 300) logEl.removeChild(logEl.firstChild);
       if (nearEnd || kind === "you") scrollEnd();
@@ -591,11 +623,20 @@ const AV = (() => {
     }
 
     async function send(text, withFiles = true) {
+      // Black box first: the raw line and its file names are logged the
+      // moment send is hit, before trimming, uploads or /say.
+      const mid = `${pageId}-${Date.now().toString(36)}-${++localN}`;
+      const names0 = withFiles ? staged.map(s => s.name) : [];
+      const logged = (String(text).trim() || names0.length)
+        ? await chatlog({ op: "submit", mid, key: `submit:${mid}`, text: String(text),
+                          files: names0, channel: withFiles ? "chat_panel" : "chat_panel_button" }, 3000)
+        : null;
       text = text.replace(/\s+/g, " ").trim();
       const files = withFiles ? staged.splice(0) : [];
       if (!text && !files.length) return;
       paintTray();
-      const el = addLine("you", text, "pending");
+      const el = addLine("you", text, "pending", `submit:${mid}`);
+      if (logged && logged.ok) el.dataset.ok = "1";
       if (files.length) {
         const row = document.createElement("div");
         row.className = "files";
@@ -613,7 +654,7 @@ const AV = (() => {
           method: "POST", cache: "no-store",
           headers: { "Content-Type": "application/json",
                      "X-Chat-Key": A._chatKey || "" },
-          body: JSON.stringify({ text, files: paths }) });
+          body: JSON.stringify({ text, files: paths, mid }) });
         if (!r.ok) throw new Error("HTTP " + r.status);
         // the feed echoes the line as the server wrote it, file paths included
         const j = await r.json().catch(() => ({}));
@@ -714,14 +755,18 @@ const AV = (() => {
                               { cache: "no-store", signal: AbortSignal.timeout(8000) });
         const f = await r.json();
         if (f.session && f.session !== session) {
-          // a new voice line: start the log over
-          session = f.session; since = 0; logEl.textContent = "";
+          // A new voice line. The log is NOT wiped any more (that wipe was
+          // the lost-history bug): the new line's feed is seeded from the
+          // conversation log, and lines already on screen are skipped by key.
+          session = f.session; since = 0;
           firstLoad = true;
         }
         let fresh = 0;
         for (const it of f.items || []) {
           if (!(it.id > since)) continue;
           since = it.id;
+          const key = it.key || `feed:${session}:${it.id}`;
+          if (rendered.has(key)) continue;
           const i = it.kind === "you"
             ? pendings.findIndex(p => p.text === it.text) : -1;
           if (i >= 0) {
@@ -730,14 +775,16 @@ const AV = (() => {
             p.el.classList.remove("pending", "lost");
             if (p.warn) p.warn.remove();
             pendings.splice(i, 1);
+            rendered.add(key);
           } else {
-            addLine(it.kind || "sys", it.text);
+            addLine(it.kind || "sys", it.text, it.hist ? "hist" : "", key);
             // silent mode: a reply opens the panel instead of being spoken
             if (A._silent && it.kind === "agent" && !firstLoad) setOpen(true);
           }
           fresh++;
         }
         firstLoad = false;
+        if (fresh) verify();
         if (fresh) {
           idleSince = null;
           if (!open) { unread += fresh; paintTab(); }
@@ -765,7 +812,7 @@ const AV = (() => {
           pendings.splice(i, 1);
         }
       }
-      const busy = pinned || prefs.silent || ask || hover || input.value || staged.length ||
+      const busy = pinned || A._silent || ask || hover || input.value || staged.length ||
         document.activeElement === input;
       if (open && !busy) {
         if (idleSince === null) idleSince = now;
@@ -1060,8 +1107,19 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
 #avmission.running .dot{background:#3ddc84;box-shadow:0 0 10px #3ddc84;animation:avmp 1.2s ease-in-out infinite}
 #avmission.running .pill{color:#3ddc84}
 #avmission.done .dot{background:#4fc3f7}#avmission.done .pill{color:#4fc3f7}
-#avmission.failed .dot,#avmission.stopped .dot{background:#ff5d6c}
-#avmission.failed .pill,#avmission.stopped .pill{color:#ff5d6c}
+#avmission.failed .dot,#avmission.stopped .dot,#avmission.crashed .dot,#avmission.lost .dot{background:#ff5d6c}
+#avmission.failed .pill,#avmission.stopped .pill,#avmission.crashed .pill,#avmission.lost .pill{color:#ff5d6c}
+#avmission.hung .dot{background:#e7c368;box-shadow:0 0 10px #e7c368;animation:avmp 2.4s ease-in-out infinite}
+#avmission.hung .pill{color:#e7c368}
+#avmission .ft .rr,#avmission .ft .rm{display:none}
+#avmission.hung .ft .rr,#avmission.crashed .ft .rr,#avmission.failed .ft .rr,#avmission.lost .ft .rr,#avmission.stopped .ft .rr,
+#avmission.hung .ft .rm,#avmission.crashed .ft .rm,#avmission.failed .ft .rm,#avmission.lost .ft .rm,#avmission.stopped .ft .rm,
+#avmission.done .ft .rm{display:inline-block}
+#avmission .ft .rr{color:#e7c368;border-color:rgba(231,195,104,.45)}
+#avmission .ft .rm{color:#ff8a95;border-color:rgba(255,93,108,.4)}
+#avmission .watch{display:none;margin:10px 14px 0;padding:7px 11px;border-radius:6px;font-size:12px;white-space:pre-wrap}
+#avmission.hung .watch{display:block;border:1px solid rgba(231,195,104,.5);background:rgba(231,195,104,.08);color:#f0d68e}
+#avmission.crashed .watch,#avmission.lost .watch{display:block;border:1px solid rgba(255,93,108,.5);background:rgba(255,93,108,.08);color:#ffb3ba}
 #avmission.queued .dot{background:none;border:1px dashed #9fb8ad;box-sizing:border-box}#avmission.queued .pill{color:#9fb8ad}
 #avmission .brief{display:none;margin:10px 14px 0;padding:8px 11px;border:1px dashed #2a3d35;border-radius:6px;white-space:pre-wrap;
   word-break:break-word;max-height:40vh;overflow:auto;font-size:12px;color:#c8d6d0;background:rgba(255,255,255,.02)}
@@ -1116,9 +1174,17 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
 #avmissionbar .mb:hover{transform:scale(1.05)}
 #avmissionbar .mb .ic{position:relative;flex:none;width:34px;height:34px;border-radius:50%;box-sizing:border-box;
   border:2px solid #1c2f26;display:flex;align-items:center;justify-content:center}
-#avmissionbar .mb .tx{min-width:0;display:flex;flex-direction:column;gap:2px}
+#avmissionbar .mb .tx{min-width:0;display:flex;flex-direction:column;gap:1px}
 #avmissionbar .mb .t1{font-size:11px;letter-spacing:.04em;color:#eaf4f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #avmissionbar .mb .t2{font-size:9px;letter-spacing:.06em;color:#5a6a72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#avmissionbar .mb .t3{font-size:9px;letter-spacing:.06em;color:#7d939c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#avmissionbar .mb .t3:empty{display:none}
+/* time: amber past the ETA (median of similar missions), red and pulsing past 2x it or past max_s */
+#avmissionbar .mb.ovr{border-color:rgba(231,195,104,.75)}
+#avmissionbar .mb.ovr .t3{color:#e7c368}
+#avmissionbar .mb.late{border-color:#ff5d6c;box-shadow:0 0 12px rgba(255,93,108,.5)}
+#avmissionbar .mb.late .t3{color:#ff5d6c;font-weight:700;animation:avmblink 1.4s ease-in-out infinite}
+@keyframes avmblink{50%{opacity:.4}}
 #avmissionbar .mb .dx{position:absolute;left:-5px;top:-5px;width:16px;height:16px;border-radius:50%;
   background:#06150d;border:1px solid #1c2f26;color:#5a6a72;font:12px/14px ${CHAT_FONT};text-align:center;display:none}
 #avmissionbar .mb:not(.running) .dx{display:block}
@@ -1132,7 +1198,16 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
   border:2px solid transparent;border-top-color:#3ddc84;border-right-color:#3ddc84;animation:avmspin 1s linear infinite}
 #avmissionbar .mb.running .t2{color:#7fd6a8}
 #avmissionbar .mb.done .ic{border-color:#4fc3f7;color:#4fc3f7}
-#avmissionbar .mb.failed .ic,#avmissionbar .mb.stopped .ic,#avmissionbar .mb.lost .ic{border-color:#ff5d6c;color:#ff5d6c}
+#avmissionbar .mb.failed .ic,#avmissionbar .mb.stopped .ic,#avmissionbar .mb.lost .ic,#avmissionbar .mb.crashed .ic{border-color:#ff5d6c;color:#ff5d6c}
+#avmissionbar .mb.crashed,#avmissionbar .mb.lost{border-color:rgba(255,93,108,.55)}
+#avmissionbar .mb.crashed .t2,#avmissionbar .mb.lost .t2{color:#ff8a95}
+#avmissionbar .mb.hung{border-color:rgba(231,195,104,.6)}
+#avmissionbar .mb.hung .ic{border-color:#e7c368;color:#e7c368;animation:avmp 2.4s ease-in-out infinite}
+#avmissionbar .mb.hung .t2{color:#e7c368}
+#avmissionbar .mb .rr{position:absolute;left:-5px;bottom:-5px;width:16px;height:16px;border-radius:50%;
+  background:#06150d;border:1px solid #e7c368;color:#e7c368;font:11px/14px ${CHAT_FONT};text-align:center;display:none}
+#avmissionbar .mb.hung .rr,#avmissionbar .mb.crashed .rr,#avmissionbar .mb.failed .rr,#avmissionbar .mb.lost .rr,#avmissionbar .mb.stopped .rr{display:block}
+#avmissionbar .mb .rr:hover{color:#fff;box-shadow:0 0 6px #e7c368}
 /* queued missions: dormant pills under the active ones, started by the queue */
 #avmissionbar .qd{font:9px ${CHAT_FONT};letter-spacing:.3em;color:#5a6a72;padding:2px 0 0 8px}
 #avmissionbar .mb.queued{opacity:.55;border-style:dashed;background:rgba(2,10,6,.4);color:#7d939c}
@@ -1151,6 +1226,82 @@ body.avpresenting canvas#stage{transform:scale(.3);--avf:45%}
   #avmissionbar{left:auto;right:12px;top:10px;bottom:auto;max-width:60vw;flex-flow:row wrap;justify-content:flex-end}
   #avmissionbar .qd{flex-basis:100%;text-align:right}}`;
 
+/* the mission detail window: grows out of a pill to the centre of the screen */
+const MDETAIL_CSS = `
+#avmdback{position:fixed;inset:0;z-index:66;display:none;background:rgba(0,6,3,0);transition:background .4s,backdrop-filter .4s}
+#avmdback.on{display:block}
+#avmdback.vis{background:rgba(0,6,3,.62);backdrop-filter:blur(3px)}
+#avmdetail{position:fixed;inset:0;margin:auto;width:min(1180px,94vw);height:min(88vh,940px);z-index:67;display:none;
+  transform-origin:0 0;background:rgba(3,12,8,.97);border:1px solid #3ddc84;border-radius:10px;overflow:hidden;
+  box-shadow:0 0 60px rgba(61,220,132,.25);font:12px/1.45 ${CHAT_FONT};color:#c5dccf}
+#avmdetail.on{display:block}
+#avmdetail .in{display:flex;flex-direction:column;height:100%;min-height:0}
+#avmdetail.hung{border-color:#e7c368;box-shadow:0 0 60px rgba(231,195,104,.25)}
+#avmdetail.crashed,#avmdetail.failed,#avmdetail.lost,#avmdetail.stopped{border-color:#ff5d6c;box-shadow:0 0 60px rgba(255,93,108,.22)}
+#avmdetail.done{border-color:#4fc3f7;box-shadow:0 0 60px rgba(79,195,247,.2)}
+#avmdetail.queued{border-style:dashed;border-color:#5a6a72}
+#avmdetail .hd{display:flex;align-items:center;gap:12px;padding:14px 18px 8px;letter-spacing:.12em}
+#avmdetail .dot{width:12px;height:12px;border-radius:50%;background:#5a6a72;flex:none}
+#avmdetail.running .dot{background:#3ddc84;box-shadow:0 0 10px #3ddc84;animation:avmp 1.6s ease-in-out infinite}
+#avmdetail.hung .dot{background:#e7c368;box-shadow:0 0 10px #e7c368}
+#avmdetail.crashed .dot,#avmdetail.failed .dot,#avmdetail.lost .dot,#avmdetail.stopped .dot{background:#ff5d6c;box-shadow:0 0 10px #ff5d6c}
+#avmdetail.done .dot{background:#4fc3f7}
+#avmdetail .st{font-size:11px;letter-spacing:.3em;color:#3ddc84}
+#avmdetail.hung .st{color:#e7c368}
+#avmdetail.crashed .st,#avmdetail.failed .st,#avmdetail.lost .st,#avmdetail.stopped .st{color:#ff8a95}
+#avmdetail.done .st{color:#4fc3f7}
+#avmdetail .num{color:#7d939c}
+#avmdetail .ti{flex:1;color:#eaf4f0;font-size:15px;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#avmdetail .cl{background:none;border:1px solid #1c2f26;border-radius:50%;width:30px;height:30px;color:#8fe8b8;font-size:18px;cursor:pointer;flex:none}
+#avmdetail .cl:hover{border-color:#3ddc84;color:#fff;box-shadow:0 0 12px rgba(61,220,132,.6)}
+#avmdetail .k{font-size:9px;letter-spacing:.25em;color:#5a6a72;margin-right:10px}
+#avmdetail .agents{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:2px 18px 6px}
+#avmdetail .chip{font-size:10px;letter-spacing:.12em;padding:3px 9px;border-radius:11px;border:1px solid #1c2f26;color:#9fb8ad}
+#avmdetail .chip.live{border-color:#3ddc84;color:#3ddc84;box-shadow:0 0 8px rgba(61,220,132,.35)}
+#avmdetail .chip.self{border-color:#8e7cc3;color:#b9a9ea}
+#avmdetail .now{padding:2px 18px 6px;color:#7fd6a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#avmdetail .stats{display:flex;flex-wrap:wrap;gap:6px 22px;padding:6px 18px 10px;border-bottom:1px solid rgba(61,220,132,.18);font-size:10px;letter-spacing:.2em;color:#5a6a72}
+#avmdetail .stats b{color:#eaf4f0;font-weight:normal;letter-spacing:.08em;font-size:12px}
+#avmdetail .stats .t-ovr,#avmdetail .stats .t-ovr b{color:#e7c368}
+#avmdetail .stats .t-late,#avmdetail .stats .t-late b{color:#ff5d6c;font-weight:700}
+#avmdetail .stats .t-late b{animation:avmblink 1.4s ease-in-out infinite}
+#avmdetail .why{margin:10px 18px 0;padding:10px 14px;border:1px solid rgba(255,93,108,.5);border-radius:6px;background:rgba(255,93,108,.06);max-height:34%;overflow:auto;flex:none}
+#avmdetail.hung .why{border-color:rgba(231,195,104,.6);background:rgba(231,195,104,.06)}
+#avmdetail .why .h{color:#ff8a95;letter-spacing:.12em;margin-bottom:6px;font-size:13px}
+#avmdetail.hung .why .h{color:#e7c368}
+#avmdetail .why .f{padding:1px 0;word-break:break-word}
+#avmdetail .why .f .k{display:inline-block;min-width:118px}
+#avmdetail .why .sh{margin-top:8px;font-size:9px;letter-spacing:.25em;color:#5a6a72}
+#avmdetail .why .le{font-size:11px;color:#9fb8ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#avmdetail .why .ll{margin:2px 0 0;font:11px/1.35 ${CHAT_FONT};color:#c9a5aa;white-space:pre-wrap;word-break:break-all}
+#avmdetail .body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;padding:10px 18px}
+#avmdetail .col{display:flex;flex-direction:column;min-height:0;min-width:0}
+#avmdetail .ch{font-size:9px;letter-spacing:.3em;color:#3ddc84;padding-bottom:4px}
+#avmdetail .tl,#avmdetail .log{flex:1;min-height:0;overflow:auto;border:1px solid rgba(61,220,132,.14);border-radius:5px;background:rgba(0,6,3,.5);padding:6px 8px;margin:0}
+#avmdetail .log{font:11px/1.4 Consolas,monospace;color:#a9c2b6;white-space:pre-wrap;word-break:break-all}
+#avmdetail .ev{display:grid;grid-template-columns:82px 70px minmax(0,1fr);gap:8px;padding:2px 0;border-bottom:1px solid rgba(61,220,132,.05);font-size:11px}
+#avmdetail .ev .t{color:#5a6a72;white-space:nowrap}
+#avmdetail .ev .k{margin:0;color:#7d939c;padding-top:2px}
+#avmdetail .ev .x{color:#c5dccf;word-break:break-word;white-space:pre-wrap}
+#avmdetail .ev .d{display:block;color:#5a6a72;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#avmdetail .ev .r{display:block;color:#7d939c;font-size:10px;max-height:4.2em;overflow:hidden}
+#avmdetail .ev.tool .k{color:#4fc3f7}
+#avmdetail .ev.say .k{color:#3ddc84}
+#avmdetail .ev.thought .x{color:#7d939c;font-style:italic}
+#avmdetail .ev.error .k,#avmdetail .ev.error .x{color:#ff8a95}
+#avmdetail .ev.you .k{color:#b9a9ea}
+#avmdetail .ev.wd .k{color:#e7c368}
+#avmdetail .ft{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 18px 14px;border-top:1px solid rgba(61,220,132,.18)}
+#avmdetail .ft input{flex:1;min-width:220px;background:rgba(0,6,3,.6);border:1px solid #1c2f26;border-radius:4px;color:#eaf4f0;padding:7px 10px;font:12px ${CHAT_FONT}}
+#avmdetail .ft input:focus{outline:none;border-color:#3ddc84}
+#avmdetail .ft button{background:rgba(2,10,6,.7);border:1px solid #1f6b42;border-radius:4px;color:#8fe8b8;padding:7px 12px;font:10px ${CHAT_FONT};letter-spacing:.2em;cursor:pointer}
+#avmdetail .ft button:hover:not(:disabled){border-color:#3ddc84;color:#fff;box-shadow:0 0 10px rgba(61,220,132,.45)}
+#avmdetail .ft button:disabled{opacity:.4;cursor:default}
+#avmdetail .ft .stop,#avmdetail .ft .remove,#avmdetail .ft .cancel{border-color:#7a2b33;color:#ff8a95}
+#avmdetail .ft .rerun,#avmdetail .ft .resume{border-color:#8a7536;color:#e7c368}
+#avmdetail .ft .msg{flex-basis:100%;font-size:10px;letter-spacing:.12em;color:#7fd6a8;min-height:1em}
+@media (max-aspect-ratio:1/1){#avmdetail .body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}}`;
+
 /* the settings gear, right of the logo: view and edit config with warnings */
 const SETTINGS_CSS = `
 #avsetgear{display:inline-flex;vertical-align:middle;margin-left:1.1em;width:26px;height:26px;align-items:center;justify-content:center;
@@ -1166,22 +1317,6 @@ letter-spacing:normal;transition:box-shadow .3s,border-color .3s;pointer-events:
 .avquick.on{color:#e7c368;border-color:#8a7536}
 .avquick svg{width:15px;height:15px}
 .avquick.fixed{position:fixed;top:12px;z-index:57;margin:0}
-#avapps{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(0,6,3,.78);
-font:12px/1.5 ${CHAT_FONT};color:#c5dccf}
-#avapps.on{display:flex}
-#avapps .box{width:min(640px,94vw);max-height:90vh;display:flex;flex-direction:column;background:rgba(3,12,8,.97);
-border:1px solid #3ddc84;border-radius:6px;box-shadow:0 0 40px rgba(61,220,132,.25)}
-#avapps .hd{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(61,220,132,.2);letter-spacing:.3em;color:#eaf4f0}
-#avapps .hd .sp{flex:1}
-#avapps .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:16px;overflow:auto}
-#avapps .tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:44px;padding:12px;text-align:left;cursor:pointer;
-background:#04100a;border:1px solid #1c2f26;border-radius:6px;color:#eaf4f0;font:12px ${CHAT_FONT}}
-#avapps .tile:hover{border-color:#3ddc84;box-shadow:0 0 14px rgba(61,220,132,.35)}
-#avapps .tile .ic{font-size:22px;line-height:1}
-#avapps .tile small{font-size:10px;color:#7d8f87;letter-spacing:.05em}
-#avapps .empty{padding:20px 16px;color:#7d8f87;letter-spacing:.1em}
-#avapps button.b{background:none;border:1px solid #1c2f26;color:#9fb8ad;font:10px ${CHAT_FONT};letter-spacing:.2em;padding:6px 14px;border-radius:3px;cursor:pointer}
-#avapps button.b:hover{color:#e8f0f2;border-color:#3ddc84}
 #avsettings .live{padding:0 16px 8px;border-bottom:1px solid rgba(61,220,132,.2)}
 #avsettings .fld button.tog{justify-self:start;min-width:70px}
 #avsettings .fld button.tog.on{color:#3ddc84;border-color:#1f6b42}
@@ -1229,40 +1364,13 @@ function appsMenuInit(mk, logo) {
   btn.setAttribute("aria-label", "Apps");
   btn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
   if (logo) logo.appendChild(btn); else { btn.classList.add("fixed"); btn.style.left = "114px"; document.body.appendChild(btn); }
-  const root = mk("div");
-  root.id = "avapps";
-  const box = mk("div", "box");
-  const hd = mk("div", "hd");
-  const close = mk("button", "b", "CLOSE");
-  hd.append(mk("span", "", "APPS"), mk("span", "sp"), close);
-  const grid = mk("div", "grid");
-  box.append(hd, grid);
-  root.appendChild(box);
-  document.body.appendChild(root);
-  const shut = () => root.classList.remove("on");
-  close.addEventListener("click", shut);
-  root.addEventListener("click", e => { if (e.target === root) shut(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
-  async function open() {
-    root.classList.add("on");
-    grid.replaceChildren(mk("div", "empty", "Loading apps..."));
-    let apps = [];
-    try { apps = (await (await fetch("/apps", { cache: "no-store" })).json()).apps || []; }
-    catch (e) { grid.replaceChildren(mk("div", "empty", "Could not load the app list.")); return; }
-    if (!apps.length) { grid.replaceChildren(mk("div", "empty", "No apps installed yet.")); return; }
-    grid.replaceChildren(...apps.map(a => {
-      const t = mk("button", "tile");
-      t.title = a.description || a.name;
-      if (a.color) t.style.borderLeft = "3px solid " + a.color;
-      t.append(mk("span", "ic", a.icon || "\u25A6"), mk("b", "", a.name), mk("small", "", a.description || ""));
-      t.addEventListener("click", () => {
-        window.open("/popout.html?app=" + encodeURIComponent(a.id), "jarvis-app-" + a.id);
-        shut();
-      });
-      return t;
-    }));
-  }
-  btn.addEventListener("click", e => { e.stopPropagation(); open(); });
+  // the Command Deck lives in apps-ui.js, shared with the phone page and the
+  // pop-out; it loads after the face so a slow file never holds up boot
+  const sc = document.createElement("script");
+  sc.src = "/apps-ui.js";
+  sc.onload = () => window.JarvisApps && window.JarvisApps.init({ mode: "face", button: btn });
+  sc.onerror = () => { btn.title = "Apps (could not load apps-ui.js)"; };
+  document.head.appendChild(sc);
 }
 
 function settingsInit() {
@@ -1492,9 +1600,14 @@ function settingsInit() {
     const hide = mk("button", "", "HIDE");
     const cancelBtn = mk("button", "cx", "CANCEL");
     cancelBtn.title = "cancel this queued mission; it never starts";
-    ft.append(hide, cancelBtn, mk("span", "", "SAY \u201CSTOP ALL MISSIONS\u201D TO ABORT"));
+    const rerunBtn = mk("button", "rr", "\u21BB RERUN");
+    rerunBtn.title = "relaunch from the start with the same brief (a new mission; spends credits)";
+    const removeBtn = mk("button", "rm", "REMOVE");
+    removeBtn.title = "take it off the list (a hung one is stopped first)";
+    ft.append(hide, cancelBtn, rerunBtn, removeBtn, mk("span", "", "SAY \u201CSTOP ALL MISSIONS\u201D TO ABORT"));
     const briefEl = mk("div", "brief");
-    root.append(hd, briefEl, feed, live, fb, ft);
+    const watchEl = mk("div", "watch");
+    root.append(hd, watchEl, briefEl, feed, live, fb, ft);
     document.body.appendChild(root);
 
     let selId = "", open = false, pinned = true, started = 0, status = "", lastUpd = 0;
@@ -1532,6 +1645,8 @@ function settingsInit() {
       fbIn.addEventListener(ev, e => e.stopPropagation());
     hide.addEventListener("click", closePanel);
     cancelBtn.addEventListener("click", () => { if (selId) cancelQueued(selId); });
+    rerunBtn.addEventListener("click", () => { if (selId) missionAct("rerun", selId, status); });
+    removeBtn.addEventListener("click", () => { if (selId) missionAct("remove", selId, status); });
     xBtn.addEventListener("click", closePanel);
     pill.style.cursor = "pointer";
     pill.addEventListener("click", closePanel);
@@ -1544,10 +1659,46 @@ function settingsInit() {
     function paintBadges() {
       for (const [id, b] of badges) b.classList.toggle("sel", open && id === selId);
     }
-    const GLYPH = { done: "\u2713", failed: "\u2717", stopped: "\u25A0", lost: "!" };
+    const GLYPH = { done: "\u2713", failed: "\u2717", stopped: "\u25A0", lost: "!", crashed: "\u2717", hung: "\u23F8" };
+    // dead or hung: never leave the list by themselves, only by RERUN or REMOVE
+    const STUCK = new Set(["failed", "stopped", "lost", "crashed", "hung"]);
     const qDiv = mk("div", "qd", "QUEUED");
     const rpPill = mk("div", "rp");
     let restartPend = null;
+    // ---- time: elapsed, and the ETA the server reads from history.json (median of
+    // similar finished missions); "ok" under it, "ovr" past it, "late" past 2x or max_s
+    let skew = 0;   // server clock minus this browser's
+    const srvNow = () => Date.now() / 1000 + skew;
+    function dur(s) {
+      s = Math.max(0, Math.round(s));
+      const h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, x = s % 60;
+      return h ? h + "h " + m + "m" : m ? m + "m " + x + "s" : x + "s";
+    }
+    const mins = s => s < 60 ? Math.max(1, Math.round(s)) + "s" : Math.round(s / 60) + "m";
+    function mTime(m, now) {
+      const st = m.status, live = st === "running" || st === "hung" || st === "lost";
+      if (st === "queued") return { t: "waiting " + dur(now - (m.queued_at || m.started || now)), c: "" };
+      const el = (live ? now : (m.finished || m.updated || now)) - (m.started || now);
+      const eta = m.eta_s || 0, mx = m.max_s || 0;
+      const pastMax = mx && el > mx;
+      const c = pastMax || (eta && el > 2 * eta) ? "late" : eta && el > eta ? "ovr" : eta ? "ok" : "";
+      if (!live) return { t: "took " + dur(el) + (st === "done" && (c === "ovr" || c === "late") ? " \u00B7 " + mins(el - (eta || mx)) + " over est." : ""), c: "", el, eta };
+      let t = dur(el);
+      if (eta) t += el <= eta ? " \u00B7 ETA ~" + mins(eta - el) : " \u00B7 overdue +" + mins(el - eta);
+      if (pastMax) t += " \u00B7 past max " + mins(mx);
+      return { t, c, el, eta };
+    }
+    function timePaint(b, m, now) {
+      const r = mTime(m, now);
+      b.querySelector(".t3").textContent = r.t;
+      b.classList.toggle("ovr", r.c === "ovr");
+      b.classList.toggle("late", r.c === "late");
+      return r;
+    }
+    setInterval(() => {
+      const now = srvNow();
+      for (const [, b] of badges) if (b._m) timePaint(b, b._m, now);
+    }, 1000);
     function listUpdate(list) {
       // active ones in start order, then the dormant queue in the order it starts
       const queued = list.filter(m => m.status === "queued")
@@ -1560,12 +1711,19 @@ function settingsInit() {
         let b = badges.get(m.id);
         if (!b) {
           b = mk("button", "mb");
-          b.innerHTML = '<span class="ic"></span><span class="tx"><span class="t1"></span><span class="t2"></span></span><span class="dx" title="dismiss">\u00D7</span>';
-          b.addEventListener("click", () => select(m.id));
+          b.innerHTML = '<span class="ic"></span><span class="tx"><span class="t1"></span><span class="t2"></span><span class="t3"></span></span><span class="dx" title="dismiss">\u00D7</span><span class="rr" title="rerun from the start">\u21BB</span>';
+          b.addEventListener("click", () => openDetail(m.id, b));
           // the badge outlives a status change: read the status it has now
           b.querySelector(".dx").addEventListener("click", ev => {
             ev.stopPropagation();
-            if (b.dataset.status === "queued") cancelQueued(m.id); else dismiss([m.id]);
+            const s = b.dataset.status;
+            if (s === "queued") cancelQueued(m.id);
+            else if (STUCK.has(s)) missionAct("remove", m.id, s);
+            else dismiss([m.id]);
+          });
+          b.querySelector(".rr").addEventListener("click", ev => {
+            ev.stopPropagation();
+            missionAct("rerun", m.id, b.dataset.status);
           });
           badges.set(m.id, b);
         }
@@ -1575,16 +1733,23 @@ function settingsInit() {
         b.className = "mb " + m.status + (m.self ? " self" : "") + (open && m.id === selId ? " sel" : "");
         const q = m.status === "queued";
         b.querySelector(".ic").textContent = q ? "#" + (m.pos || "?") : GLYPH[m.status] || String(m.num || i + 1);
-        b.querySelector(".dx").title = q ? "cancel (never starts)" : "dismiss";
+        b.querySelector(".dx").title = q ? "cancel (never starts)" : STUCK.has(m.status) ? "remove from the list" : "dismiss";
         b.querySelector(".t1").textContent = m.title || m.task || "mission";
         const mdl = (m.model || "").replace(/^claude-/, "");
         b.querySelector(".t2").textContent = q
           ? (m.pos === 1 ? "queued \u00B7 next up" : "queued \u00B7 " + m.pos + " in line") +
             (m.priority ? " \u00B7 prio " + m.priority : "")
-          : (m.status === "running" ? (m.intent || "working...") : m.status) + (mdl ? " \u00B7 " + mdl : "");
+          : (m.status === "running" ? (m.intent || "working...")
+            : m.status === "hung" ? "hung \u00B7 no activity"
+            : m.status === "crashed" ? "crashed \u00B7 rerun or remove" : m.status) + (mdl ? " \u00B7 " + mdl : "");
         b.title = (m.title || m.task || "mission") + " \u2014 " + m.status +
+          (m.watch_reason ? " (" + m.watch_reason + ")" : "") +
           (q ? " #" + (m.pos || "?") + "; starts by itself when the running self-edit mission ends" : "") +
-          (m.intent ? "\n" + m.intent : "") + "\nmodel " + (m.model || "?") + " \u00B7 tools " + (m.tools || 0);
+          (m.intent ? "\n" + m.intent : "") + "\nmodel " + (m.model || "?") + " \u00B7 tools " + (m.tools || 0) +
+          (m.eta_s ? "\nETA " + dur(m.eta_s) + " (median of " + (m.eta_n || "?") + " done, " + (m.eta_basis || "?") + ")" : "") +
+          (m.max_s ? "\nmax " + dur(m.max_s) : "");
+        b._m = m;
+        timePaint(b, m, srvNow());
         if (!known.has(m.id)) {
           known.add(m.id);
           // a brand-new run opens itself; the history on first load stays quiet
@@ -1595,7 +1760,7 @@ function settingsInit() {
       const run = list.filter(m => m.status === "running" && m.model);
       modelTag.textContent = run.map(m => "#" + (m.num || "?") + " " + m.model.replace(/^claude-/, "")).join("   ");
       if (!queued.length) qDiv.remove();
-      if (list.some(m => m.status !== "running" && m.status !== "queued")) bar.appendChild(clr); else clr.remove();
+      if (list.some(m => m.status === "done")) bar.appendChild(clr); else clr.remove();
       if (restartPend) {
         const n = restartPend.waiting || 0;
         rpPill.textContent = "RESTART PENDING \u2014 waits for " + n + " mission" + (n === 1 ? "" : "s");
@@ -1604,7 +1769,8 @@ function settingsInit() {
       } else rpPill.remove();
       if (open && selId && !live.has(selId)) { open = false; setOn(false); }
     }
-    // Finished missions leave the bar after ten minutes, or when dismissed (kept in this browser).
+    // Finished (done) missions leave the bar after ten minutes, or when dismissed (kept in this
+    // browser). Hung, crashed, failed, lost and stopped ones stay until RERUN or REMOVE.
     const DISMISS_KEY = "avmDismissed", GONE_AFTER_S = 600;
     let dismissed = new Set();
     try { dismissed = new Set(JSON.parse(localStorage.getItem(DISMISS_KEY) || "[]")); } catch (e) { /* none */ }
@@ -1630,17 +1796,35 @@ function settingsInit() {
         }
       } catch (e) { /* server restarting */ }
     }
+    async function missionAct(action, id, st) {
+      const m = lastList.find(x => x.id === id) || {};
+      const name = "#" + (m.num || "?") + " " + (m.title || "mission");
+      if (action === "rerun" && !confirm("Rerun " + name + " from the start with the same brief?\nIt is a new mission and spends credits." +
+          (st === "hung" ? "\nThe hung run is stopped first." : ""))) return;
+      if (action === "remove" && st === "hung" && !confirm("Remove " + name + "?\nIt is hung but its process is alive: it will be stopped.")) return;
+      try {
+        const r = await fetch("/mission-" + action, { method: "POST", cache: "no-store",
+          headers: { "Content-Type": "application/json", "X-Chat-Key": A._chatKey || "" },
+          body: JSON.stringify({ id }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { alert(action.toUpperCase() + " refused: " + (j.note || j.error || ("HTTP " + r.status))); return; }
+        lastList = lastList.filter(x => x.id !== id);
+        if (selId === id) { open = false; setOn(false); }
+        listUpdate(visible(lastList, lastNow));
+      } catch (e) { alert(action.toUpperCase() + " failed: " + e.message); }
+    }
     function visible(list, now) {
-      return list.filter(m => m.status === "running" || m.status === "queued" ||
+      return list.filter(m => m.status === "running" || m.status === "queued" || STUCK.has(m.status) ||
         (!dismissed.has(m.id) && now - (m.updated || 0) < GONE_AFTER_S));
     }
     const clr = mk("button", "clr", "CLEAR FINISHED");
-    clr.addEventListener("click", () => dismiss(lastList.filter(m => m.status !== "running" && m.status !== "queued").map(m => m.id)));
+    clr.addEventListener("click", () => dismiss(lastList.filter(m => m.status === "done").map(m => m.id)));
     async function listPoll() {
       try {
         const r = await (await fetch("/missions", { cache: "no-store" })).json();
         lastList = r.missions || [];
         lastNow = r.now || Date.now() / 1000;
+        skew = lastNow - Date.now() / 1000;
         restartPend = r.restart_pending || null;
         listUpdate(visible(lastList, lastNow));
       } catch (e) { /* server restarting */ }
@@ -1686,8 +1870,12 @@ function settingsInit() {
           started = m.started || 0;
           lastUpd = m.updated || 0;
           status = m.status || "";
-          root.classList.remove("running", "done", "failed", "stopped", "lost", "queued", "cancelled");
+          root.classList.remove("running", "done", "failed", "stopped", "lost", "queued", "cancelled", "crashed", "hung");
           root.classList.add(status);
+          watchEl.textContent = status === "hung"
+            ? "HUNG \u2014 " + (m.watch_reason || "process alive, no activity") + ". RERUN or REMOVE."
+            : status === "crashed" ? "CRASHED \u2014 the process is gone without a clean finish. RERUN or REMOVE."
+            : status === "lost" ? "LOST \u2014 no heartbeat from its runner. The watchdog checks it every 3 minutes." : "";
           stat.textContent = status === "queued" ? "QUEUED" + (m.priority ? " \u00B7 PRIO " + m.priority : "") : status.toUpperCase();
           if (status === "queued" && briefEl.dataset.id !== m.id) {
             briefEl.dataset.id = m.id;
@@ -1720,6 +1908,337 @@ function settingsInit() {
       }
     }, 1000);
     listPoll();
+
+    /* ------------------ mission detail window (pill -> centre) ------------------ */
+    // A click on a pill grows a window out of it to the middle of the screen:
+    // agents, live status, elapsed/ETA, the event timeline, the runner.log tail,
+    // the watchdog's verdict and the buttons. Click outside, Esc or the x shrink
+    // it back into its pill.
+    let dEl = null, dBack = null, dId = "", dPill = null, dOpen = false, dBusy = false;
+    let dM = null, dLog = null, dSig = "", dLogSig = "", dTlPin = true, dLogPin = true;
+    const D = {};
+    function mdetailInit() {
+      const s2 = document.createElement("style");
+      s2.textContent = MDETAIL_CSS;
+      document.head.appendChild(s2);
+      dBack = mk("div"); dBack.id = "avmdback";
+      dEl = mk("div"); dEl.id = "avmdetail";
+      const hd = mk("div", "hd");
+      D.dot = mk("span", "dot");
+      D.stat = mk("span", "st");
+      D.num = mk("span", "num");
+      D.title = mk("span", "ti");
+      D.x = mk("button", "cl", "\u00D7"); D.x.title = "close (Esc)";
+      hd.append(D.dot, D.stat, D.num, D.title, D.x);
+      D.agents = mk("div", "agents");
+      D.now = mk("div", "now");
+      D.stats = mk("div", "stats");
+      D.why = mk("div", "why");
+      const body = mk("div", "body");
+      const c1 = mk("div", "col"), c2 = mk("div", "col");
+      D.tlHd = mk("div", "ch", "EVENT TIMELINE");
+      D.tl = mk("div", "tl");
+      D.logHd = mk("div", "ch", "RUNNER LOG");
+      D.log = mk("pre", "log");
+      c1.append(D.tlHd, D.tl); c2.append(D.logHd, D.log);
+      body.append(c1, c2);
+      const ft = mk("div", "ft");
+      D.note = mk("input");
+      D.note.type = "text"; D.note.maxLength = 2000;
+      D.send = mk("button", "send", "SEND");
+      D.btn = {};
+      for (const [k, lab, tip] of [
+        ["stop", "\u25A0 STOP", "stop this mission now"],
+        ["cancel", "CANCEL", "cancel this queued mission; it never starts"],
+        ["resume", "\u25B6 RESUME", "a new mission that continues where this one stopped (note box = extra instructions; spends credits)"],
+        ["rerun", "\u21BB RERUN", "relaunch from the start with the same brief (a new mission; spends credits)"],
+        ["remove", "REMOVE", "take it off the list (a hung one is stopped first)"]]) {
+        const b = mk("button", "ab " + k, lab); b.title = tip; D.btn[k] = b;
+        b.addEventListener("click", () => dAct(k));
+      }
+      D.msg = mk("span", "msg");
+      ft.append(D.note, D.send, D.btn.stop, D.btn.cancel, D.btn.resume, D.btn.rerun, D.btn.remove, D.msg);
+      D.wrap = mk("div", "in");
+      D.wrap.append(hd, D.agents, D.now, D.stats, D.why, body, ft);
+      dEl.append(D.wrap);
+      document.body.append(dBack, dEl);
+      dBack.addEventListener("mousedown", () => closeDetail());
+      D.x.addEventListener("click", () => closeDetail());
+      D.send.addEventListener("click", dSend);
+      D.note.addEventListener("keydown", e => { if (e.key === "Enter") dSend(); });
+      // typing must never reach the face's hotkeys (T, Space, F)
+      dEl.addEventListener("keydown", e => { if (e.key !== "Escape") e.stopPropagation(); });
+      addEventListener("keydown", e => {
+        if (e.key === "Escape" && dOpen) { e.stopPropagation(); e.preventDefault(); closeDetail(); }
+      }, true);
+      D.tl.addEventListener("scroll", () => { dTlPin = D.tl.scrollHeight - D.tl.scrollTop - D.tl.clientHeight < 30; });
+      D.log.addEventListener("scroll", () => { dLogPin = D.log.scrollHeight - D.log.scrollTop - D.log.clientHeight < 30; });
+      (async function dLoop() { if (dOpen) await dPoll(); setTimeout(dLoop, 1000); })();
+      setInterval(dTick, 1000);
+      A._missionDetail = id => { const b = badges.get(id); if (b) openDetail(id, b); };
+    }
+    // the transform that puts the centred window exactly over the pill
+    function pillXf(pill) {
+      const p = pill && pill.isConnected ? pill.getBoundingClientRect() : null;
+      const f = dEl.getBoundingClientRect();
+      if (!p || !p.width || !f.width) return "translate(0,0) scale(.05)";
+      return `translate(${p.left - f.left}px,${p.top - f.top}px) scale(${p.width / f.width},${p.height / f.height})`;
+    }
+    function openDetail(id, pill) {
+      if (dBusy) return;
+      if (dOpen && id === dId) return;
+      if (id !== dId) {
+        dId = id; dM = null; dLog = null; dSig = ""; dLogSig = "";
+        D.tl.textContent = ""; D.log.textContent = ""; D.why.textContent = ""; D.msg.textContent = "";
+        D.note.value = ""; dTlPin = dLogPin = true;
+        const m = lastList.find(x => x.id === id);
+        if (m) dPaint(m);
+      }
+      dPill = pill; dOpen = true;
+      dBack.classList.add("on");
+      dEl.classList.add("on");
+      requestAnimationFrame(() => dBack.classList.add("vis"));
+      dEl.animate([
+        { transform: pillXf(pill), opacity: 0, borderRadius: "30px" },
+        { opacity: .85, offset: .45 },
+        { transform: "none", opacity: 1, borderRadius: "10px" }],
+        { duration: 480, easing: "cubic-bezier(.2,.85,.25,1)" });
+      D.wrap.animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }], { duration: 520 });
+      for (const [bid, b] of badges) b.classList.toggle("sel", bid === id);
+      dPoll();
+    }
+    function closeDetail() {
+      if (!dOpen || dBusy) return;
+      dOpen = false; dBusy = true;
+      dBack.classList.remove("vis");
+      const pill = badges.get(dId) || dPill;   // the pill may have moved or gone
+      D.wrap.animate([{ opacity: 1 }, { opacity: 0, offset: .35 }, { opacity: 0 }], { duration: 380, fill: "forwards" });
+      const an = dEl.animate([
+        { transform: "none", opacity: 1, borderRadius: "10px" },
+        { transform: pillXf(pill), opacity: 0, borderRadius: "30px" }],
+        { duration: 400, easing: "cubic-bezier(.5,0,.75,.2)", fill: "forwards" });
+      an.onfinish = () => {
+        dEl.classList.remove("on"); dBack.classList.remove("on");
+        dEl.getAnimations().forEach(a => a.cancel());
+        D.wrap.getAnimations().forEach(a => a.cancel());
+        dBusy = false;
+        for (const [bid, b] of badges) b.classList.toggle("sel", open && bid === selId);
+        if (pill && pill.isConnected) pill.animate([{ boxShadow: "0 0 22px rgba(61,220,132,.9)" }, { boxShadow: "none" }], { duration: 600 });
+      };
+    }
+    async function dPoll() {
+      const id = dId;
+      try {
+        const [m, lg] = await Promise.all([
+          fetch("/mission?id=" + encodeURIComponent(id), { cache: "no-store" }).then(r => r.json()),
+          fetch("/mission-log?id=" + encodeURIComponent(id) + "&n=150", { cache: "no-store" }).then(r => r.json()).catch(() => null)]);
+        if (id !== dId || !dOpen) return;
+        if (m && m.id === id) {
+          const li = lastList.find(x => x.id === id);
+          if (li && li.num) m.num = li.num;
+          dLog = lg;
+          dPaint(m);
+        } else if (!dM) {
+          D.title.textContent = "Mission " + id + " is gone (removed or cleaned up).";
+        }
+      } catch (e) { /* server restarting */ }
+    }
+    const DEAD = new Set(["failed", "stopped", "lost", "crashed", "hung", "cancelled"]);
+    const KLAB = { thought: "THINK", say: "AGENT", tool: "TOOL", explain: "EXPLAIN", error: "ERROR", status: "STATUS", you: "YOU", start: "START", end: "END" };
+    const hhmmss = t => t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "?";
+    const ago = t => t ? fmt(Date.now() / 1000 - t) + " ago" : "?";
+    function dPaint(m) {
+      dM = m;
+      const st = m.status || "?", ag = String(m.id || "").startsWith("ag");
+      dEl.className = (dEl.classList.contains("on") ? "on " : "") + st;
+      D.stat.textContent = st.toUpperCase();
+      D.num.textContent = m.num ? "#" + m.num : "";
+      D.title.textContent = m.title || m.task || "mission";
+      D.title.title = m.task || "";
+      // who is working: the main agent and every sub-agent seen in the events
+      D.agents.textContent = "";
+      D.agents.append(mk("span", "k", "AGENTS"));
+      const evs = m.events || [];
+      const subs = new Map();
+      for (const ev of evs) if (ev.agent) subs.set(ev.agent, ev.t || 0);
+      const main = mk("span", "chip main" + (st === "running" ? " live" : ""),
+        (ag ? "COPILOT AGENT (CLI)" : "MAIN \u00B7 " + (m.model || "default model")) + " \u00B7 " + st);
+      D.agents.append(main);
+      const recent = Date.now() / 1000 - 90;
+      for (const [a, t] of subs) {
+        const c = mk("span", "chip sub" + (st === "running" && t > recent ? " live" : ""), "SUB \u00B7 " + String(a).slice(0, 18));
+        c.title = "sub-agent " + a + ", last active " + hhmmss(t);
+        D.agents.append(c);
+      }
+      if (m.self) D.agents.append(mk("span", "chip self", "SELF-EDIT"));
+      const lv = m.live && m.live.text ? m.live.text : "";
+      D.now.textContent = "";
+      if (st === "running" && (lv || m.intent))
+        D.now.append(mk("span", "k", "NOW"), document.createTextNode(lv || m.intent));
+      else if (m.intent) D.now.append(mk("span", "k", "LAST INTENT"), document.createTextNode(m.intent));
+      dTick();
+      dWhy(m, st, ag);
+      dTimeline(evs);
+      dLogPaint(ag);
+      // buttons by state
+      const running = st === "running", queued = st === "queued", hung = st === "hung";
+      D.btn.stop.style.display = running || hung ? "" : "none";
+      D.btn.cancel.style.display = queued ? "" : "none";
+      D.btn.resume.style.display = DEAD.has(st) && st !== "cancelled" ? "" : "none";
+      D.btn.rerun.style.display = queued || running ? "none" : "";
+      D.btn.remove.style.display = running ? "none" : "";
+      const canTell = running && !ag;
+      D.send.style.display = canTell ? "" : "none";
+      D.note.style.display = canTell || D.btn.resume.style.display === "" ? "" : "none";
+      D.note.placeholder = canTell ? "Tell this mission something (it steers the live agent)..."
+        : "Optional note for RESUME (extra instructions)...";
+    }
+    function dTick() {
+      const m = dM;
+      if (!m || !dOpen) return;
+      const now = srvNow(), st = m.status;
+      D.stats.textContent = "";
+      const add = (k, v, tip, cls) => { const s = mk("span", cls || "", k + " "); s.append(mk("b", "", v)); if (tip) s.title = tip; D.stats.append(s); return s; };
+      const tm = mTime(m, now);
+      const basis = m.eta_s ? "median of " + (m.eta_n || "?") + " finished missions (" + (m.eta_basis || "?") + ")" : "";
+      if (st === "queued") add("QUEUED", ago(m.queued_at || m.started));
+      else add(st === "running" || st === "hung" ? "ELAPSED" : "TOOK", dur(tm.el || 0));
+      if (st === "queued") { if (m.eta_s) add("EST.", "~" + dur(m.eta_s), basis); }
+      else if (st === "running" || st === "hung" || st === "lost") {
+        if (!m.eta_s) add("ETA", "no history yet", "needs finished missions to estimate from");
+        else if (tm.el <= m.eta_s) add("ETA", "~" + mins(m.eta_s - tm.el), basis + "; estimate " + dur(m.eta_s));
+        else add("OVERDUE", "+" + mins(tm.el - m.eta_s), basis + "; estimate " + dur(m.eta_s), "t-" + tm.c);
+      } else if (m.eta_s) add("EST.", dur(m.eta_s), basis);
+      if (m.max_s) add("MAX", dur(m.max_s), "the mission's max_s budget", tm.el > m.max_s && st !== "done" ? "t-late" : "");
+      add("TOOLS", String(m.tools || 0));
+      add("EXPLAINS", String(m.explanations || 0));
+      add("STARTED", hhmmss(m.started));
+      if (m.finished) add("FINISHED", hhmmss(m.finished));
+      add("LAST ACTIVITY", ago(m.updated));
+      if (m.pid) add("PID", String(m.pid));
+    }
+    function dWhy(m, st, ag) {
+      D.why.textContent = "";
+      if (!DEAD.has(st)) { D.why.style.display = "none"; return; }
+      D.why.style.display = "";
+      const w = dLog && dLog.watchdog, lines = (dLog && dLog.lines) || [];
+      const head = {
+        hung: "HUNG \u2014 the process is alive but has done nothing for too long.",
+        crashed: "CRASHED \u2014 the runner process is gone without a clean finish.",
+        lost: "LOST \u2014 no heartbeat from its runner for over 45 seconds.",
+        failed: "FAILED \u2014 the mission ended with an error.",
+        stopped: "STOPPED \u2014 it was stopped before it finished.",
+        cancelled: "CANCELLED \u2014 it never started."
+      }[st];
+      D.why.append(mk("div", "h", head));
+      const facts = [];
+      if (m.watch_reason) facts.push(["WATCHDOG", m.watch_reason]);
+      if (w) {
+        facts.push(["VERDICT", (w.state || "?").toUpperCase() + (w.reason && w.reason !== m.watch_reason ? " \u2014 " + w.reason : "")]);
+        facts.push(["CHECKED", hhmmss(w.checked) + (w.since ? " \u00B7 since " + hhmmss(w.since) : "") +
+          (w.pid_alive != null ? " \u00B7 process " + (w.pid_alive ? "ALIVE" : "DEAD") : "") +
+          (w.last_activity ? " \u00B7 last activity " + ago(w.last_activity) : "")]);
+      } else facts.push(["VERDICT", ag ? "no watchdog verdict (bridged Copilot agent; the watchdog watches runner missions)" : "no watchdog verdict yet (it checks every 3 minutes)"]);
+      if (dLog) {
+        if (dLog.exit) facts.push(["EXIT", dLog.exit + " \u2014 the runner ended its own way"]);
+        else if (dLog.start) facts.push(["EXIT", "no \u201Crunner exit\u201D line after \u201C" + dLog.start + "\u201D: the process was killed or died hard"]);
+        else if (!ag) facts.push(["EXIT", "no runner.log: the runner never started"]);
+      }
+      if (m.result) facts.push(["RESULT", String(m.result)]);
+      const err = (m.events || []).filter(e => e.kind === "error").slice(-2);
+      for (const e of err) facts.push(["ERROR " + hhmmss(e.t), e.text]);
+      if (m.rerun_as) facts.push(["RERUN AS", m.rerun_as]);
+      for (const [k, v] of facts) { const r = mk("div", "f"); r.append(mk("span", "k", k), document.createTextNode(v)); D.why.append(r); }
+      const last = (m.events || []).slice(-5);
+      if (last.length) {
+        D.why.append(mk("div", "sh", "LAST EVENTS"));
+        for (const e of last) D.why.append(mk("div", "le", hhmmss(e.t) + "  " + (KLAB[e.kind] || e.kind || "") + "  " + String(e.text || "").slice(0, 220)));
+      }
+      const tail = lines.filter(l => l.trim()).slice(-6);
+      if (tail.length) {
+        D.why.append(mk("div", "sh", "LAST LOG LINES"));
+        D.why.append(mk("pre", "ll", tail.join("\n")));
+      }
+    }
+    function dTimeline(evs) {
+      const last = evs[evs.length - 1];
+      const sig = evs.length + "|" + (last ? last.n + "|" + (last.status || "") + "|" + String(last.text || "").length + "|" + (last.result || "").length : "");
+      if (sig === dSig) return;
+      dSig = sig;
+      D.tl.textContent = "";
+      const shown = evs.slice(-300);
+      D.tlHd.textContent = "EVENT TIMELINE \u00B7 " + evs.length + (evs.length > shown.length ? " (last 300)" : "");
+      for (const ev of shown) {
+        const r = mk("div", "ev " + (ev.kind || "") + (ev.status ? " " + ev.status : "") + (ev.n >= 100000 ? " wd" : ""));
+        r.append(mk("span", "t", hhmmss(ev.t)), mk("span", "k", (ev.n >= 100000 ? "WATCHDOG" : KLAB[ev.kind] || ev.kind || "") + (ev.agent ? " \u00B7 SUB" : "")));
+        const tx = mk("span", "x", String(ev.text || ""));
+        if (ev.detail) tx.append(mk("span", "d", String(ev.detail)));
+        if (ev.result) tx.append(mk("span", "r", "\u21B3 " + String(ev.result)));
+        r.append(tx);
+        D.tl.append(r);
+      }
+      if (dTlPin) D.tl.scrollTop = D.tl.scrollHeight;
+    }
+    function dLogPaint(ag) {
+      const lines = (dLog && dLog.lines) || [];
+      const sig = (dLog ? dLog.size : -1) + "|" + lines.length;
+      if (sig === dLogSig) return;
+      dLogSig = sig;
+      D.logHd.textContent = "RUNNER LOG" + (dLog && dLog.size ? " \u00B7 " + (dLog.size / 1024).toFixed(1) + " KB \u00B7 last " + lines.length + " lines" : "");
+      D.log.textContent = lines.length ? lines.join("\n")
+        : ag ? "No runner log: this is a Copilot agent bridged from the CLI (tools/agent_bridge.py).\nIts progress is the event timeline."
+        : "No runner.log yet.";
+      if (dLogPin) D.log.scrollTop = D.log.scrollHeight;
+    }
+    async function dPost(path, body) {
+      const r = await fetch(path, { method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Chat-Key": A._chatKey || "" },
+        body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      return { ok: r.ok && j.ok !== false, j, status: r.status };
+    }
+    async function dSend() {
+      const text = D.note.value.trim();
+      if (!text || !dId || !dM || dM.status !== "running") return;
+      D.send.disabled = true;
+      try {
+        const r = await dPost("/mission-say", { id: dId, text });
+        D.msg.textContent = r.ok ? "Sent. The agent gets it within a second." : "Not delivered (HTTP " + r.status + ")";
+        if (r.ok) D.note.value = "";
+      } catch (e) { D.msg.textContent = "Not delivered (" + e.message + ")"; }
+      D.send.disabled = false;
+    }
+    async function dAct(k) {
+      const m = dM || {};
+      const name = (m.num ? "#" + m.num + " " : "") + (m.title || "mission");
+      const st = m.status;
+      if (k === "stop" && !confirm("Stop " + name + " now?")) return;
+      if (k === "rerun" && !confirm("Rerun " + name + " from the start with the same brief?\nIt is a new mission and spends credits." + (st === "hung" ? "\nThe hung run is stopped first." : ""))) return;
+      if (k === "resume" && !confirm("Resume " + name + " where it stopped?\nA new mission continues from its activity and log. It spends credits.")) return;
+      if (k === "remove" && !confirm("Remove " + name + " from the list?" + (st === "hung" ? "\nIt is hung but alive: it will be stopped." : ""))) return;
+      Object.values(D.btn).forEach(b => { b.disabled = true; });
+      D.msg.textContent = k.toUpperCase() + "...";
+      try {
+        const body = { id: dId };
+        if (k === "resume" && D.note.value.trim()) body.note = D.note.value.trim();
+        const r = await dPost("/mission-" + k, body);
+        if (!r.ok) D.msg.textContent = k.toUpperCase() + " refused: " + (r.j.note || r.j.error || "HTTP " + r.status);
+        else {
+          D.msg.textContent = k === "rerun" || k === "resume"
+            ? k.toUpperCase() + " started " + (r.j.new_id || "") + (r.j.note === "queued" ? " (queued)" : "")
+            : k.toUpperCase() + " done.";
+          if (k === "resume") D.note.value = "";
+          if (k === "remove" || k === "cancel") {
+            lastList = lastList.filter(x => x.id !== dId);
+            setTimeout(closeDetail, 700);
+            setTimeout(() => listUpdate(visible(lastList, lastNow)), 1200);
+          }
+          dPoll();
+        }
+      } catch (e) { D.msg.textContent = k.toUpperCase() + " failed: " + e.message; }
+      Object.values(D.btn).forEach(b => { b.disabled = false; });
+    }
+    mdetailInit();
   }
 
   /* ------------------------------- tap to talk ------------------------------ */

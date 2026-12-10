@@ -58,6 +58,10 @@
   .mb span.s{display:block;color:#7fc9a0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mb.done .n{background:#3ddc84}.mb.failed .n,.mb.lost .n{background:#ff8a80}.mb.stopped .n{background:#9ab}
   .mb button{border:0;background:transparent;color:#9ab;font-size:18px;padding:0 0 0 4px}
+  .mb .tm{color:#9ab;font-variant-numeric:tabular-nums}
+  .mb.ovr{border-color:#e7c368}.mb .tm.ovr{color:#e7c368}
+  .mb.late{border-color:#ff5d6c;box-shadow:0 0 10px #ff5d6c80}.mb .tm.late{color:#ff5d6c;font-weight:700;animation:mblink 1.4s ease-in-out infinite}
+  @keyframes mblink{50%{opacity:.4}}
   #modes{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 10px;margin:2px 0 4px}
   #modes button{height:34px;padding:0 14px;border-radius:17px;border:1px solid #1d5c3b;background:#06150dcc;
     color:var(--g);font-size:12px;letter-spacing:1px;backdrop-filter:blur(8px)}
@@ -372,8 +376,11 @@ $("#pMissions").onclick = () => setPref("mute_missions");
 
 $("#menu").onclick = () => $("#drawer").classList.add("open");
 $("#close").onclick = () => $("#drawer").classList.remove("open");
+// The Command Deck (apps-ui.js, shared with the face) runs as a full-width
+// sheet under the top bar; #appsp stays as the fallback if it fails to load.
 $("#appsx").onclick = () => $("#appsp").classList.remove("open");
 $("#appsb").onclick = async () => {
+  if (window.JarvisApps) return;
   const g = $("#appsg"), el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s !== undefined) e.textContent = s; return e; };
   $("#appsp").classList.add("open");
   g.replaceChildren(el("div", "empty", "Loading apps..."));
@@ -389,6 +396,12 @@ $("#appsb").onclick = async () => {
     return t;
   }));
 };
+(() => {
+  const sc = document.createElement("script");
+  sc.src = "/apps-ui.js";
+  sc.onload = () => window.JarvisApps && window.JarvisApps.init({ mode: "phone", button: $("#appsb") });
+  document.head.appendChild(sc);
+})();
 
 // A media element is not muted by the iPhone silent switch; iOS only lets it
 // play after a tap, so the first touch unlocks it with a silent clip.
@@ -549,6 +562,37 @@ $("#mbC").onclick = async () => {
   $("#mbC").disabled = false;
   pollMissions();
 };
+// mission time: elapsed and the ETA (median of similar finished missions, from
+// the server); amber once overdue, red past 2x the estimate or past max_s
+let mSkew = 0;
+function mDur(s) {
+  s = Math.max(0, Math.round(s));
+  const h = (s / 3600) | 0, m = ((s % 3600) / 60) | 0, x = s % 60;
+  return h ? h + "h " + m + "m" : m ? m + "m " + x + "s" : x + "s";
+}
+const mMins = s => s < 60 ? Math.max(1, Math.round(s)) + "s" : Math.round(s / 60) + "m";
+function mTimePaint(el) {
+  const m = el._m, now = Date.now() / 1000 + mSkew, st = m.status;
+  const live = st === "running" || st === "hung" || st === "lost";
+  let t, c = "";
+  if (st === "queued") t = "waiting " + mDur(now - (m.queued_at || m.started || now));
+  else {
+    const e = (live ? now : (m.finished || m.updated || now)) - (m.started || now);
+    const eta = m.eta_s || 0, mx = m.max_s || 0;
+    if (!live) t = "took " + mDur(e);
+    else {
+      t = mDur(e) + (eta ? (e <= eta ? " \u00B7 ETA ~" + mMins(eta - e) : " \u00B7 overdue +" + mMins(e - eta)) : "");
+      if (mx && e > mx) t += " \u00B7 past max";
+      c = (mx && e > mx) || (eta && e > 2 * eta) ? "late" : eta && e > eta ? "ovr" : "";
+    }
+  }
+  el.textContent = t;
+  el.classList.toggle("ovr", c === "ovr");
+  el.classList.toggle("late", c === "late");
+  const pill = el.closest(".mb");
+  if (pill) { pill.classList.toggle("ovr", c === "ovr"); pill.classList.toggle("late", c === "late"); }
+}
+setInterval(() => document.querySelectorAll(".mb .tm").forEach(el => el._m && mTimePaint(el)), 1000);
 async function pollMissions() {
   try {
     const r = await (await fetch("/missions", { cache: "no-store" })).json();
@@ -570,7 +614,11 @@ async function pollMissions() {
       const t2 = document.createElement("span"); t2.className = "s";
       t2.textContent = q ? (m.pos === 1 ? "queued \u00B7 next up" : "queued \u00B7 " + m.pos + " in line")
         : (running ? (m.intent || "working...") : m.status) + (mdl ? " \u00B7 " + mdl : "");
-      t.append(t1, t2); b.append(n, t);
+      t.append(t1, t2);
+      const t3 = document.createElement("span"); t3.className = "s tm"; t3._m = m;
+      t.append(t3); b.append(n, t);
+      mSkew = now - Date.now() / 1000;
+      mTimePaint(t3);
       b.onclick = () => openBrief(m);
       if (!running) {
         const x = document.createElement("button"); x.textContent = "\u00D7";
