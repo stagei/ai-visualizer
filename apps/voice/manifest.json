@@ -1,0 +1,19 @@
+{
+  "id": "voice",
+  "name": "Voice Studio",
+  "icon": "🎚️",
+  "entry": "index.html",
+  "popout": true,
+  "color": "#b388ff",
+  "group": "Jarvis",
+  "description": "Tune Jarvis's voice by ear: voice, speed and sentence pause, with previews, A/B and rated presets.",
+  "keywords": ["voice", "speech", "tts", "tune", "studio"],
+  "chips": [
+    {"id": "test", "label": "Test current voice", "action": "render_current"},
+    {"id": "reset", "label": "Reset to config", "action": "reset", "confirm": true}
+  ],
+  "chat": {
+    "brief": "You help Geir tune Jarvis's voice. You may suggest slider values; you cannot apply them yourself.",
+    "tools": "read"
+  }
+}

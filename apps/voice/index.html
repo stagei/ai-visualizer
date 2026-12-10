@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Studio</title>
+<link rel="stylesheet" href="/apps/_lib/jarvis-app.css">
+<style>
+  .vs-wrap { max-width: 980px; margin: 0 auto; }
+  .vs-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  @media (max-width: 760px) { .vs-grid { grid-template-columns: minmax(0, 1fr); } }
+  .vs-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .vs-head h1 { margin: 0; color: #b388ff; }
+  .vs-sl { margin: 4px 0 6px; }
+  .vs-sl label { display: flex; justify-content: space-between; gap: 8px; letter-spacing: .1em;
+    text-transform: uppercase; font-size: 11px; }
+  .vs-sl b { color: var(--ja-bright); font-weight: 600; }
+  .vs-sl.off { opacity: .45; }
+  .vs-why { font-size: 11px; color: var(--ja-amber); margin: 2px 0 8px; }
+  .vs-act { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .vs-act .ja-btn { width: 100%; }
+  .vs-samples { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
+  .vs-samples .ja-btn { min-height: 44px; flex: 1 1 120px; text-transform: none; letter-spacing: 0; }
+  audio { width: 100%; margin-top: 8px; height: 40px; }
+  .vs-stat { min-height: 18px; font-size: 11px; margin-top: 6px; }
+  .vs-pre { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .vs-pre .ja-grow { min-width: 140px; }
+  .vs-stars { display: inline-flex; }
+  .vs-wrap .ja-btn.sm { min-height: 44px; }
+  .vs-stars button { min-width: 44px; min-height: 44px; background: none; border: 0; color: var(--ja-dim);
+    font-size: 20px; cursor: pointer; padding: 0 2px; }
+  .vs-stars button.on { color: var(--ja-amber); }
+  .vs-name { color: var(--ja-bright); }
+  .vs-meta { font-size: 11px; }
+  textarea.ja-in { min-height: 76px; resize: vertical; }
+  .vs-cur { font-size: 11px; }
+  .vs-branch summary { min-height: 44px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    cursor: pointer; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ja-dim); }
+  .vs-branch summary::before { content: "▸"; }
+  .vs-branch[open] summary::before { content: "▾"; }
+</style>
+</head>
+<body>
+<div class="vs-wrap">
+  <div class="vs-head">
+    <h1>🎚️ Voice Studio</h1>
+    <span id="live" class="ja-tag">loading…</span>
+    <span id="cur" class="vs-cur ja-dim"></span>
+  </div>
+  <div id="warn" class="vs-why" hidden></div>
+
+  <div class="vs-grid">
+    <section class="ja-card">
+      <h2>Voice</h2>
+      <select id="voice" class="ja-in" aria-label="Voice"></select>
+      <div id="voiceWhy" class="vs-why" hidden></div>
+
+      <div class="vs-sl"><label for="speed">Speed <b id="speedV"></b></label>
+        <input id="speed" class="ja-range" type="range" min="0.7" max="1.4" step="0.01"></div>
+      <div class="vs-sl"><label for="pause">Sentence pause <b id="pauseV"></b></label>
+        <input id="pause" class="ja-range" type="range" min="0" max="1" step="0.05"></div>
+
+      <details class="vs-branch">
+      <summary>Pitch · expressiveness · blend · language <span class="ja-tag warn">not live</span></summary>
+      <div class="vs-sl off"><label for="pitch">Pitch shift <b id="pitchV"></b></label>
+        <input id="pitch" class="ja-range" type="range" min="-6" max="6" step="0.5" disabled></div>
+      <div class="vs-sl off"><label for="expr">Expressiveness <b id="exprV"></b></label>
+        <input id="expr" class="ja-range" type="range" min="0.5" max="2.5" step="0.05" disabled></div>
+      <div class="vs-sl off"><label for="blend">Blend <b id="blendV"></b></label>
+        <input id="blend" class="ja-range" type="range" min="0" max="1" step="0.05" disabled></div>
+      <div class="vs-sl off"><label for="lang">Language</label>
+        <select id="lang" class="ja-in" disabled><option>English</option><option>Norsk</option><option>Auto</option></select></div>
+      <div id="branchWhy" class="vs-why"></div>
+      </details>
+    </section>
+
+    <section class="ja-card">
+      <h2>Listen</h2>
+      <textarea id="text" class="ja-in" maxlength="600" aria-label="Sample text"></textarea>
+      <div id="samples" class="vs-samples"></div>
+      <div class="vs-act">
+        <button id="test" class="ja-btn primary">Test</button>
+        <button id="ab" class="ja-btn">A / B</button>
+        <button id="apply" class="ja-btn danger">Apply</button>
+      </div>
+      <div id="stat" class="vs-stat ja-dim"></div>
+      <audio id="player" controls preload="none"></audio>
+      <div id="lastTest" hidden>
+        <h3>Latest test from the deck</h3>
+        <button id="playLast" class="ja-btn sm">Play</button>
+      </div>
+    </section>
+  </div>
+
+  <section class="ja-card">
+    <h2>Presets</h2>
+    <div class="vs-pre">
+      <input id="pname" class="ja-in ja-grow" maxlength="60" placeholder="Preset name" aria-label="Preset name">
+      <span id="pstars" class="vs-stars" aria-label="Rating"></span>
+      <button id="psave" class="ja-btn primary">Save</button>
+    </div>
+    <ul id="plist" class="ja-list"></ul>
+  </section>
+</div>
+<script src="/apps/_lib/jarvis-app.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
