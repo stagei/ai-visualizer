@@ -27,6 +27,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -46,16 +47,44 @@ COOKIE_TTL_S = 30 * 24 * 3600
 AUDIO_MAX_BYTES = 12 * 1024 * 1024
 UPLOAD_MAX_BYTES = 25 * 1024 * 1024
 SAY_MAX_BYTES = 16384
+CHATLOG_MAX_BYTES = 2_000_000
 
 # What the proxy will forward. Everything else is a 404, which keeps the
 # config, the scripts and the dot-files of the bus out of reach.
 GET_PREFIXES = ("/faces/", "/assets/", "/apps/")
 GET_EXACT = {"/", "/index.html", "/core.js", "/state", "/config", "/feed",
-             "/present", "/prefs", "/missions", "/mission",
-             "/apps", "/popout.html", "/popout-bg.js", "/popout-label.js"}
+             "/present", "/prefs", "/missions", "/mission", "/mission-log",
+             "/apps", "/popout.html", "/popout-bg.js", "/popout-label.js",
+             "/apps-ui.js"}
+# an app backend action, GET or POST (server.py APP_API); POSTs keep the login,
+# the same-origin check and the chat key the gateway adds upstream
+APP_API = re.compile(r"^/apps/[a-z][a-z0-9-]{1,30}/api/[a-z][a-z0-9_-]{0,40}$")
 GET_PRESENT_MEDIA = "/present/media/"
-POST_EXACT = {"/say", "/upload", "/prefs", "/mission-cancel"}
+POST_EXACT = {"/say", "/upload", "/prefs", "/mission-cancel", "/chatlog",
+              "/mission-rerun", "/mission-remove", "/mission-stop",
+              "/mission-resume", "/mission-say"}
 BLOCKED_SUFFIXES = {".py", ".json", ".md", ".bat", ".sh", ".enc", ".example"}
+
+
+def _load_jlog():
+    """The Jarvis black box (backtalk/backtalk/jlog.py), loaded by path;
+    a no-op when missing so the gateway still runs."""
+    try:
+        import importlib.util
+        p = HERE.parent / "backtalk" / "backtalk" / "jlog.py"
+        spec = importlib.util.spec_from_file_location("jarvis_jlog", p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.set_src("gateway")
+        return mod
+    except Exception:
+        class _Nop:
+            def __getattr__(self, name):
+                return lambda *a, **k: False
+        return _Nop()
+
+
+jlog = _load_jlog()
 
 
 def load_site_config():
@@ -354,8 +383,9 @@ class Gateway(BaseHTTPRequestHandler):
         if not self._authed():
             if path.startswith("/remote/") or path in GET_EXACT:
                 api = path in ("/state", "/config", "/feed", "/present", "/prefs", "/missions",
-                               "/mission", "/apps") \
-                    or path.startswith("/remote/out")
+                               "/mission", "/mission-log", "/apps", "/apps/chat",
+                               "/apps/signal") \
+                    or path.startswith("/remote/out") or APP_API.match(path)
                 if api:
                     return self._json({"error": "login"}, 401)
             return self._redirect("/login")
@@ -383,6 +413,8 @@ class Gateway(BaseHTTPRequestHandler):
             return self._json({"error": "forbidden"}, 403)
         if path == "/remote/audio":
             return self._remote_audio()
+        if path in ("/apps/chat", "/apps/chip") or APP_API.match(path):
+            return self._proxy("POST", path)
         if path in POST_EXACT:
             if path == "/say":
                 # lets backtalk answer on the device the line came from
@@ -415,12 +447,14 @@ class Gateway(BaseHTTPRequestHandler):
         pw = (form.get("password") or [""])[0]
         if check_password(pw, self.server.lan.get("password_hash", "")):
             self.server.fails.pop(ip, None)
+            jlog.event("gateway_login", ok=True, ip=ip)
             return self._redirect("/remote/", {"Set-Cookie":
                 f"{COOKIE}={make_cookie(self.server.lan['secret'])}; "
                 f"Max-Age={COOKIE_TTL_S}; Path=/; Secure; HttpOnly; "
                 "SameSite=Strict"})
         fails.append(now)
         self.server.fails[ip] = fails
+        jlog.event("gateway_login", ok=False, ip=ip, recent_fails=len(fails))
         time.sleep(1)
         self._send(LOGIN_HTML.replace(b"__ERR__", b"Wrong password."),
                    "text/html; charset=utf-8", 401)
@@ -436,6 +470,7 @@ class Gateway(BaseHTTPRequestHandler):
         # a spoken line from the phone counts like a typed one: answer there, keep the PC quiet
         (REMOTE / "last_phone").write_text(str(time.time()))
         trace("audio_received", bytes=len(body))
+        jlog.event("phone_audio", bytes=len(body), ip=self.client_address[0])
         name = f"{int(time.time() * 1000):015d}-{secrets.token_hex(3)}.wav"
         tmp = REMOTE_IN / (name + ".part")
         tmp.write_bytes(body)
@@ -455,10 +490,13 @@ class Gateway(BaseHTTPRequestHandler):
         # (iOS: Siri, keyboard, lock screen, app switch) or the box was off.
         if _gw["poll"] and now - _gw["poll"] > 3.0:
             trace("page_resume", gap=round(now - _gw["poll"], 2), hb=hb)
+            jlog.event("connection_resume", who="phone_page",
+                       gap_s=round(now - _gw["poll"], 2), hb=hb)
         if hb and _gw["hb"] and now - _gw["hb"] > 3.0:
             trace("hb_resume", gap=round(now - _gw["hb"], 2))
         elif hb and not _gw["hb"]:
             trace("hb_first")
+            jlog.event("connection_up", who="phone_page")
         _gw["poll"] = now
         if hb:
             _gw["hb"] = now
@@ -498,13 +536,16 @@ class Gateway(BaseHTTPRequestHandler):
             return self._send(b"not found", "text/plain", 404)
         body = None
         if method == "POST":
-            limit = UPLOAD_MAX_BYTES if bare == "/upload" else SAY_MAX_BYTES
+            limit = (UPLOAD_MAX_BYTES if bare == "/upload" else
+                     CHATLOG_MAX_BYTES if bare == "/chatlog" else
+                     SAY_MAX_BYTES)
             body = self._body(limit)
             if body is None:
                 return
         hdrs = {"Host": f"127.0.0.1:{UP_PORT}",
                 "Origin": f"http://127.0.0.1:{UP_PORT}",
-                "X-Chat-Key": self.server.chat_key()}
+                "X-Chat-Key": self.server.chat_key(),
+                "X-Jarvis-Gateway": "1"}
         for h in ("Content-Type", "X-File-Name", "Range"):
             if self.headers.get(h):
                 hdrs[h] = self.headers[h]
@@ -528,8 +569,17 @@ class Gateway(BaseHTTPRequestHandler):
                     out[h] = r.getheader(h)
             self._send(data, r.getheader("Content-Type") or
                        "application/octet-stream", r.status, out)
-        except OSError:
+        except OSError as e:
+            if not _gw.get("down"):
+                _gw["down"] = True
+                jlog.event("connection_drop", who="face_server", via="gateway",
+                           path=bare, error=str(e)[:200])
             self._json({"error": "face server is not running"}, 502)
+        else:
+            if _gw.get("down"):
+                _gw["down"] = False
+                jlog.event("connection_resume", who="face_server",
+                           via="gateway")
         finally:
             conn.close()
 
@@ -592,6 +642,7 @@ def serve():
     ips = [i for i in lan_addresses() if not i.startswith("127.")]
     print(f"[lan] gateway on https://{ips[0] if ips else 'this-computer'}:{port}/"
           f"  (private networks only, password required)", flush=True)
+    jlog.event("gateway_up", pid=os.getpid(), port=port)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
