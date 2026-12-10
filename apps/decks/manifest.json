@@ -1,0 +1,11 @@
+{
+  "id": "decks", "name": "Presentations", "icon": "🎞", "entry": "index.html",
+  "popout": true, "color": "#e7c368", "group": "Jarvis",
+  "description": "Every presentation Jarvis made, in one library to open, replay on the face, rename and tag.",
+  "keywords": ["presentations", "decks", "slides", "overview"],
+  "chips": [
+    {"id": "sync", "label": "Refresh library", "action": "sync"},
+    {"id": "latest", "label": "Play latest on face", "action": "play_latest", "confirm": true}
+  ],
+  "chat": {"brief": "You help Geir find and describe his presentations from the library. Read-only.", "tools": "read"}
+}

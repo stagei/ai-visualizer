@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Presentations</title>
+<link rel="stylesheet" href="/apps/_lib/jarvis-app.css">
+<style>
+  .bar { margin: 0 0 14px; }
+  .bar h1 { margin: 0 8px 0 0; min-width: 0; }
+  .bar h1 b { color: var(--ja-amber); font-weight: 600; }
+  .bar h1 span { display: inline-block; white-space: nowrap; letter-spacing: .1em; }
+  #q { flex: 1 1 220px; width: auto; min-width: 0; }
+  #tag, #kind { flex: 0 1 auto; width: auto; min-width: 0; }
+  @media (max-width: 640px) {
+    .bar h1, #q { flex: 1 1 100%; }
+    #tag, #kind { flex: 1 1 0; }
+  }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+  .card { margin: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px; min-width: 0; }
+  .card.gone { opacity: .55; }
+  .thumb { position: relative; aspect-ratio: 16 / 9; border: 1px solid var(--ja-line); border-radius: 4px;
+    overflow: hidden; background: rgba(0, 0, 0, .5); display: grid; place-items: center;
+    font-size: 34px; color: var(--ja-amber); }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb .ja-tag { position: absolute; top: 6px; left: 6px; background: rgba(3, 12, 8, .88); }
+  .thumb .plays { left: auto; right: 6px; }
+  .t { margin: 2px 0 0; font-size: 12px; letter-spacing: .06em; text-transform: none; color: var(--ja-bright);
+    overflow-wrap: anywhere; }
+  .sub { font-size: 11px; overflow-wrap: anywhere; }
+  .meta { font-size: 11px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; min-height: 18px; }
+  .tags .ja-tag { cursor: pointer; }
+  .acts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: auto; padding-top: 4px; }
+  .acts .ja-btn { padding: 0 4px; letter-spacing: .08em; grid-column: span 2; }
+  .acts .ja-btn.big { grid-column: span 3; }
+  .acts .ja-btn.armed { border-color: var(--ja-amber); color: var(--ja-amber); }
+  .edit { display: flex; gap: 6px; flex-wrap: wrap; }
+  .edit .ja-in { flex: 1 1 100%; }
+  .edit .ja-btn { flex: 1 1 0; }
+  .ja-tag.on { color: var(--ja-amber); border-color: #6b5a1f; }
+</style>
+</head>
+<body>
+<header class="ja-row bar">
+  <h1><b>🎞</b> Presentations <span id="count" class="ja-dim"></span></h1>
+  <input id="q" class="ja-in" type="search" placeholder="Search title or tag" autocomplete="off" aria-label="Search">
+  <select id="tag" class="ja-in" aria-label="Tag filter"><option value="">All tags</option></select>
+  <select id="kind" class="ja-in" aria-label="Kind filter">
+    <option value="">All kinds</option><option value="deck">Decks</option><option value="page">Pages</option>
+  </select>
+</header>
+<div id="grid" class="grid"><div class="ja-empty">Loading…</div></div>
+<script src="/apps/_lib/jarvis-app.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
