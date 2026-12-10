@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unified Inbox</title>
+<link rel="stylesheet" href="/apps/_lib/jarvis-app.css">
+<link rel="stylesheet" href="inbox.css">
+<script src="/apps/_lib/jarvis-app.js"></script>
+</head>
+<body>
+<header class="ja-row top">
+  <h1 class="ja-grow">📥 Unified Inbox</h1>
+  <span id="fresh" class="ja-dim"></span>
+  <button id="refresh" class="ja-btn primary">Refresh</button>
+</header>
+
+<div id="chips" class="ja-row chips" role="group" aria-label="Accounts"></div>
+
+<div class="ja-row ctl">
+  <button id="unread" class="ja-btn" aria-pressed="false">Unread</button>
+  <input id="q" class="ja-in" type="search" placeholder="Search sender or subject" autocomplete="off">
+  <select id="sort" class="ja-in" aria-label="Sort">
+    <option value="-date">Newest first</option>
+    <option value="date">Oldest first</option>
+    <option value="sender">Sender A-Z</option>
+    <option value="-sender">Sender Z-A</option>
+    <option value="subject">Subject A-Z</option>
+    <option value="account">Account</option>
+  </select>
+  <button id="cleanup" class="ja-btn">Cleanup dry run</button>
+</div>
+
+<div id="ro" class="ja-dim note" hidden></div>
+<div id="senderbar" class="ja-row" hidden></div>
+<section id="clean" class="ja-card" hidden></section>
+<div id="confirm" class="ja-card confirm" hidden></div>
+
+<div id="bulk" class="ja-row bulk" hidden>
+  <span id="bulkn" class="ja-grow"></span>
+  <button class="ja-btn sm danger" data-bulk="trash">Trash</button>
+  <button class="ja-btn sm" data-bulk="archive">Archive</button>
+  <button class="ja-btn sm" data-bulk="clear">Clear</button>
+</div>
+
+<div id="head" class="row head">
+  <label class="ck"><input id="all" type="checkbox" aria-label="Select all shown"></label>
+  <button data-sort="account">Acct</button>
+  <button data-sort="sender">Sender</button>
+  <button data-sort="subject">Subject</button>
+  <button data-sort="date">Date</button>
+  <span></span>
+</div>
+<ul id="list" class="ja-list"></ul>
+<div id="foot" class="ja-row foot"></div>
+<script src="app.js"></script>
+</body>
+</html>
