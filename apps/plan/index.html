@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily Plan</title>
+<link rel="stylesheet" href="/apps/_lib/jarvis-app.css">
+<style>
+  body { max-width: 1180px; }
+  .hd h1 { margin: 0; }
+  .days .ja-btn.on { color: var(--ja-green); border-color: var(--ja-green); }
+  .date { color: var(--ja-bright); font-size: 14px; margin: 10px 0 6px; letter-spacing: .06em; }
+  .src { margin: 0 0 10px; }
+  .src .ja-tag { cursor: default; }
+  .srcnote { font-size: 11px; color: var(--ja-dim); margin: -4px 0 10px; }
+  .srcnote .bad { color: var(--ja-red); }
+  #ack { width: 100%; min-height: 56px; font-size: 14px; letter-spacing: .3em; margin: 0 0 12px; }
+  #ack.done { color: var(--ja-dim); border-color: var(--ja-line); letter-spacing: .12em; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 12px; align-items: start; }
+  @media (min-width: 900px) { .cols { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+  .ja-card h2 { margin-top: 0; }
+  .ab { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 9px; letter-spacing: .06em;
+        color: #02100a; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }
+  .allday { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+  .allday span { border: 1px solid var(--ja-line); border-radius: 4px; padding: 4px 8px; background: rgba(61, 220, 132, .06); }
+  .tl > li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; }
+  .tl .t { color: var(--ja-green); white-space: nowrap; }
+  .tl .ti { color: var(--ja-bright); overflow-wrap: anywhere; }
+  .tl .ti small { display: block; color: var(--ja-dim); font-size: 11px; }
+  .tl > li.ja-empty { display: block; }
+  .tl > li.past { opacity: .45; }
+  .tl > li.past .t { color: var(--ja-dim); }
+  .tl > li.now { min-height: 0; padding: 0; border: 0; display: flex; align-items: center; gap: 8px; color: var(--ja-red); font-size: 10px; letter-spacing: .14em; }
+  .tl > li.now::after { content: ""; flex: 1; border-top: 1px solid var(--ja-red); }
+  .pri .row1 { display: flex; gap: 8px; align-items: baseline; }
+  .pri .due { white-space: nowrap; color: var(--ja-amber); font-size: 11px; }
+  .pri .due.over { color: var(--ja-red); }
+  .pri .ti { color: var(--ja-bright); overflow-wrap: anywhere; }
+  .pri .det { display: none; color: var(--ja-dim); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+  .pri.open .det { display: block; }
+  .mail > li { display: flex; gap: 8px; align-items: center; }
+  .mail .m { min-width: 0; flex: 1; }
+  .mail .f { color: var(--ja-text); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail .s { color: var(--ja-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail .s.hi::before { content: "! "; color: var(--ja-amber); }
+  .count { font-size: 20px; color: var(--ja-amber); margin-right: 6px; }
+  .sms { background: rgba(0, 0, 0, .55); border: 1px solid #333; border-radius: 12px; padding: 10px 12px; color: #eee; min-height: 44px; }
+  .info { font-size: 11px; color: var(--ja-dim); margin: 6px 0; }
+  .res { font-size: 12px; margin-top: 6px; }
+  .res.ok { color: var(--ja-green); } .res.bad { color: var(--ja-red); }
+  .tog { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; }
+  .tog input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--ja-green); }
+  .wd .ja-btn { min-width: 52px; padding: 0 8px; }
+  .wd .ja-btn.on { color: var(--ja-green); border-color: var(--ja-green); background: rgba(61, 220, 132, .1); }
+  .stack > * + * { margin-top: 8px; }
+  #status { font-size: 11px; color: var(--ja-dim); min-height: 16px; }
+</style>
+</head>
+<body>
+<div class="ja-row hd"><h1>🗓 Daily Plan</h1><span class="ja-grow"></span><span id="built" class="ja-dim"></span></div>
+<div class="ja-row days" style="margin-top:10px">
+  <button class="ja-btn" data-day="yesterday">Yesterday</button>
+  <button class="ja-btn on" data-day="today">Today</button>
+  <button class="ja-btn" data-day="tomorrow">Tomorrow</button>
+  <span class="ja-grow"></span>
+  <button class="ja-btn" id="rebuild">Rebuild</button>
+</div>
+<div class="date" id="date"></div>
+<div id="status"></div>
+<div class="ja-row src" id="src"></div>
+<div class="srcnote" id="srcnote"></div>
+<button class="ja-btn primary" id="ack" disabled>GOT IT</button>
+
+<div class="cols">
+  <div>
+    <section class="ja-card"><h2>Timeline</h2><div class="allday" id="allday"></div><ol class="ja-list tl" id="tl"></ol></section>
+    <section class="ja-card"><h2>Deadlines and priorities</h2>
+      <ul class="ja-list" id="dl"></ul>
+      <ul class="ja-list" id="pr"></ul>
+      <button class="ja-btn" id="more" hidden style="margin-top:8px">Show all</button>
+    </section>
+  </div>
+  <div>
+    <section class="ja-card"><h2>Important unread</h2><div id="mailsum" class="info"></div><ul class="ja-list mail" id="mail"></ul></section>
+    <section class="ja-card"><h2>SMS reminder</h2>
+      <div class="sms ja-mono" id="sms"></div>
+      <div class="info" id="smsinfo"></div>
+      <div class="info" id="smsauto"></div>
+      <button class="ja-btn danger" id="send" disabled>Send SMS</button>
+      <div class="res" id="sendres"></div>
+    </section>
+    <section class="ja-card stack"><h2>Settings</h2>
+      <label class="tog"><input type="checkbox" id="redact"><span>Redact work titles in the SMS ("09:00 Dedge meeting")</span></label>
+      <div class="ja-dim">Days off: no SMS reminder</div>
+      <div class="ja-row wd" id="wd"></div>
+      <input class="ja-in" id="dates" placeholder="Extra days off, e.g. 2026-12-24, 2026-12-31" autocomplete="off">
+      <button class="ja-btn primary" id="save">Save settings</button>
+    </section>
+  </div>
+</div>
+<script src="/apps/_lib/jarvis-app.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
