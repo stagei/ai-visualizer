@@ -343,7 +343,9 @@ class _QueueLock:
             try:
                 os.close(os.open(self.path, os.O_CREAT | os.O_EXCL))
                 return self
-            except FileExistsError:
+            except (FileExistsError, PermissionError):
+                # PermissionError: Windows refuses the create while the
+                # last holder's delete of the lock is still pending
                 try:
                     if time.time() - self.path.stat().st_mtime > 30:
                         self.path.unlink()
