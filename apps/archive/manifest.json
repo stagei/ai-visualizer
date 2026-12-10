@@ -1,0 +1,20 @@
+{
+  "id": "archive",
+  "name": "Missions Archive",
+  "icon": "🗄",
+  "entry": "index.html",
+  "popout": true,
+  "color": "#4cc9f0",
+  "group": "Jarvis",
+  "description": "Every mission ever: search transcripts and results, open one, relaunch it.",
+  "keywords": ["missions", "history", "archive", "transcripts"],
+  "chips": [
+    {"id": "stale", "label": "What's stale?", "action": "stale"},
+    {"id": "reindex", "label": "Rebuild index", "action": "reindex"},
+    {"id": "backup", "label": "Back up to OneDrive", "action": "backup"}
+  ],
+  "chat": {
+    "brief": "You answer questions about Jarvis's past missions. Search the archive database and mission folders read-only. Never start, stop or edit missions.",
+    "tools": "read"
+  }
+}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Missions Archive</title>
+<link rel="stylesheet" href="/apps/_lib/jarvis-app.css">
+<style>
+  h1 .ja-dim { font-size: 10px; letter-spacing: .1em; text-transform: none; font-weight: 400; }
+  .filters { margin: 8px 0 12px; }
+  .filters { gap: 6px; }
+  .filters .ja-btn { padding: 0 11px; font-size: 10px; }
+  .filters .ja-btn.on { color: var(--ja-green); border-color: var(--ja-green); }
+  #list > li { display: flex; gap: 8px; align-items: flex-start; }
+  .star { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: none; border: 0;
+    color: var(--ja-dim); font-size: 18px; cursor: pointer; }
+  .star.on { color: var(--ja-amber); }
+  .item { flex: 1; min-width: 0; padding-top: 2px; }
+  .item .t { color: var(--ja-bright); overflow-wrap: anywhere; }
+  .item .s { font-size: 11px; }
+  .snip { color: var(--ja-text); font-size: 12px; margin-top: 3px; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  mark { background: rgba(76, 201, 240, .22); color: var(--ja-bright); border-radius: 2px; }
+  .more { display: block; width: 100%; margin-top: 10px; }
+  #detail h1 { overflow-wrap: anywhere; letter-spacing: .1em; }
+  .meta { gap: 6px; margin-bottom: 10px; }
+  .actions { margin: 4px 0 12px; }
+  .box { max-height: 50vh; overflow: auto; }
+  details > summary { cursor: pointer; min-height: 44px; line-height: 44px; color: var(--ja-dim); }
+  .files li { padding: 0; }
+  .files a { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 6px 4px;
+    color: var(--ja-cyan); text-decoration: none; overflow-wrap: anywhere; word-break: break-all; }
+  .files a:hover, .files a:focus-visible { background: rgba(76, 201, 240, .08); outline: none; }
+  .files .ja-tag { flex: none; }
+  .ev { border-left: 2px solid var(--ja-line); padding: 4px 0 4px 8px; margin: 0 0 6px; overflow-wrap: anywhere; }
+  .ev .h { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--ja-dim); }
+  .ev .x { white-space: pre-wrap; word-break: break-word; }
+  .ev.say { border-color: var(--ja-green); } .ev.say .x { color: var(--ja-bright); }
+  .ev.thought .x { color: var(--ja-dim); font-style: italic; }
+  .ev.explain { border-color: var(--ja-amber); } .ev.explain .x { color: #f0dfa8; }
+  .ev.tool { border-color: var(--ja-cyan); } .ev.tool .x { color: #9fd8ea; font-size: 12px; }
+  .ev.you { border-color: #b9a9ea; } .ev.you .x { color: #ddd3ff; }
+  .ev.error { border-color: var(--ja-red); } .ev.error .x { color: var(--ja-red); }
+  .ev.status .x, .ev.start .x, .ev.end .x { color: var(--ja-dim); }
+  .ev pre { margin: 4px 0 0; padding: 6px; background: rgba(0, 0, 0, .35); border-radius: 3px;
+    white-space: pre-wrap; word-break: break-word; font: 11px/1.4 var(--ja-font); color: var(--ja-text); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="home">
+  <h1>🗄 Missions Archive <span class="ja-dim" id="sum"></span></h1>
+  <input class="ja-in" id="q" type="search" placeholder="Search titles, briefs, results, transcripts" autocomplete="off" aria-label="Search missions">
+  <div class="ja-row filters" id="filters" role="group" aria-label="Status filter"></div>
+  <ul class="ja-list" id="list"></ul>
+  <button class="ja-btn more" id="more" hidden>Load more</button>
+</section>
+<section id="detail" hidden></section>
+<script src="/apps/_lib/jarvis-app.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
